@@ -1,0 +1,22 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="192" height="192" viewBox="0 0 192 192" shape-rendering="crispEdges">
+  <rect width="192" height="192" rx="30" fill="#6db54c"/>
+  <rect x="0" y="150" width="192" height="42" rx="0" fill="#55973d"/>
+  <rect x="30" y="34" width="92" height="92" fill="#7b4a26"/>
+  <rect x="40" y="44" width="72" height="72" fill="#6b4423"/>
+  <rect x="48" y="60" width="56" height="4" fill="#57361b"/>
+  <rect x="48" y="86" width="56" height="4" fill="#57361b"/>
+  <circle cx="62" cy="70" r="13" fill="#3f8f3a"/>
+  <circle cx="86" cy="74" r="13" fill="#55a347"/>
+  <circle cx="74" cy="88" r="12" fill="#e0563c"/>
+  <circle cx="68" cy="84" r="4" fill="#f2886e"/>
+  <ellipse cx="136" cy="140" rx="42" ry="28" fill="#9aa8a6"/>
+  <ellipse cx="136" cy="140" rx="32" ry="20" fill="#4ba6dc"/>
+  <ellipse cx="128" cy="136" rx="12" ry="6" fill="#f2703c"/>
+  <polygon points="118,136 112,132 112,140" fill="#f2703c"/>
+  <ellipse cx="146" cy="147" rx="10" ry="5" fill="#ffffff"/>
+  <polygon points="137,147 131,143 131,151" fill="#ffffff"/>
+  <circle cx="160" cy="60" r="16" fill="#f4a7c5"/>
+  <circle cx="172" cy="74" r="12" fill="#f4a7c5"/>
+  <circle cx="154" cy="72" r="10" fill="#ffc4da"/>
+  <rect x="164" y="86" width="6" height="22" fill="#7b4e2c"/>
+</svg>
