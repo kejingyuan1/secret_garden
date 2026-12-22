@@ -18,11 +18,14 @@ var shot_path: String = ""
 var shot_frames: int = 0
 var shot_done: bool = false
 var no_save: bool = false
+var save_override: String = ""
 
 
 func _ready() -> void:
 	_parse_cmdline()
 	sim = SimScript.new()
+	if save_override != "":
+		sim.save_path = save_override
 	if not no_save:
 		sim.load_game()
 	world = $World
@@ -47,6 +50,8 @@ func _parse_cmdline() -> void:
 			no_save = true
 		elif a.begins_with("--shot-out="):
 			shot_path = a.substr(11)
+		elif a.begins_with("--save="):
+			save_override = a.substr(7)
 
 
 func _process(delta: float) -> void:
@@ -59,7 +64,7 @@ func _process(delta: float) -> void:
 		var events: Array = sim.advance(delta)
 		_apply_events(events)
 		save_timer += delta
-		if not no_save and (save_timer >= 5.0 or (sim.dirty_save and save_timer >= 1.0)):
+		if not no_save and (save_timer >= 5.0 or (sim.dirty_save and save_timer >= 0.5)):
 			save_timer = 0.0
 			sim.save_game()
 	hover_plot = world.plot_at(get_viewport().get_mouse_position())
@@ -81,14 +86,21 @@ func _apply_events(events: Array) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
+	var click_pos := Vector2(-1.0, -1.0)
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			_on_click(mb.position)
+			click_pos = mb.position
 	elif event is InputEventScreenTouch:
 		var st: InputEventScreenTouch = event
 		if st.pressed:
-			_on_click(st.position)
+			click_pos = st.position
+	if click_pos.x >= 0.0:
+		_on_click(click_pos)
+		# 每次有效操作立即落盘（持久化：点一下就算数，杀进程也不丢）
+		if sim != null and not no_save and sim.dirty_save:
+			sim.save_game()
+			save_timer = 0.0
 
 
 func _on_click(pos: Vector2) -> void:
@@ -210,7 +222,9 @@ func _restart_game() -> void:
 # ------------------------------------------------------------------ 通知
 
 func _notification(what: int) -> void:
-	if what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST:
+	var saving: bool = what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST \
+		or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_GO_BACK_REQUEST
+	if saving:
 		if sim != null and not no_save:
 			sim.save_game()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:

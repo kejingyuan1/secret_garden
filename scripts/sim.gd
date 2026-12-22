@@ -496,7 +496,9 @@ func to_dict() -> Dictionary:
 
 
 func from_dict(data: Dictionary) -> bool:
-	if int(data.get("version", 0)) != SAVE_VERSION:
+	## 兼容 v1（无经营玩法）旧档：能读就迁移，读不出就调用方回退新档
+	var ver: int = int(data.get("version", 0))
+	if ver != SAVE_VERSION and ver != 1:
 		return false
 	var raw_plots = data.get("plots", [])
 	if typeof(raw_plots) != TYPE_ARRAY or (raw_plots as Array).size() != PLOT_COUNT:
@@ -570,6 +572,17 @@ func from_dict(data: Dictionary) -> bool:
 	if result != "won" and result != "lost":
 		result = ""
 	result_ack = bool(data.get("result_ack", false))
+	# v1 旧档迁移：补经营玩法默认值，并按当前周补开订单，老进度不清零
+	if ver == 1:
+		coins = START_COINS
+		hearts = START_HEARTS
+		score = 0
+		orders = []
+		orders_done = 0
+		upgrades = {"can": false, "greenhouse": false}
+		result = ""
+		result_ack = false
+		_open_week(week_number(), season_name())
 	dirty_save = false
 	return true
 
@@ -577,18 +590,37 @@ func from_dict(data: Dictionary) -> bool:
 func save_game() -> void:
 	if save_path == "":
 		return
-	var f: FileAccess = FileAccess.open(save_path, FileAccess.WRITE)
+	var json_text: String = JSON.stringify(to_dict())
+	var tmp_path: String = save_path + ".tmp"
+	var f: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
 	if f == null:
 		return
-	f.store_string(JSON.stringify(to_dict()))
+	f.store_string(json_text)
 	f.close()
+	# 原子替换：先写 .tmp 再改名，避免写到一半被杀导致主档损坏
+	var abs_save: String = ProjectSettings.globalize_path(save_path)
+	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
+	if FileAccess.file_exists(save_path):
+		DirAccess.remove_absolute(abs_save)
+	var ren_err: Error = DirAccess.rename_absolute(abs_tmp, abs_save)
+	if ren_err != OK:
+		var f2: FileAccess = FileAccess.open(save_path, FileAccess.WRITE)
+		if f2 == null:
+			return
+		f2.store_string(json_text)
+		f2.close()
 	dirty_save = false
 
 
 func load_game() -> bool:
-	if not FileAccess.file_exists(save_path):
-		return false
-	var f: FileAccess = FileAccess.open(save_path, FileAccess.READ)
+	var chosen: String = save_path
+	if not FileAccess.file_exists(chosen):
+		# 主档缺失但残留 .tmp（上次替换前被杀）：尝试从 .tmp 恢复
+		if FileAccess.file_exists(save_path + ".tmp"):
+			chosen = save_path + ".tmp"
+		else:
+			return false
+	var f: FileAccess = FileAccess.open(chosen, FileAccess.READ)
 	if f == null:
 		return false
 	var text: String = f.get_as_text()

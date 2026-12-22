@@ -17,7 +17,7 @@
 - **樱花树 / 落果**：夏、秋落果，落地后点击拾取。
 - **小屋**：点屋门，小人沿小路走过去，门打开后进入室内场景；室内点木门返回花园（室内装修/玩法为后续扩展）。
 - **风与天气**：风会吹动作物、花瓣、落叶和雪花；每天约 20% 概率下雨（雨天显示雨丝并自动浇水）。
-- **存档**：每 5 秒 / 切后台自动保存到 `user://quillmead_save.json`（v2 格式；v1 旧档自动作废开新档）。
+- **持久化**：存档在 `user://quillmead_save.json`（v2 JSON）。触发时机：每次有效点击立即落盘、有改动 0.5 秒内自动存、每 5 秒定时存、切后台 / 失焦 / 返回键 / 关窗各存一次。写盘用 `.tmp` + 原子改名（主档缺失时自动从 `.tmp` 恢复），不怕杀进程写坏。重启 APP 自动读档续玩（金币、爱心、分数、订单进度、菜畦、升级、季节时间都保留）。v1 旧档自动迁移（补经营默认值并按当前周补开订单，进度不清零）。
 
 ## 目录
 
@@ -30,7 +30,7 @@ scripts/hud.gd           左侧信息面板：周数、季节进度、提示、�
 scripts/audio.gd         程序合成音效与环境音（运行时生成 PCM，无第三方音频素材）
 scripts/main.gd          入口：输入分发、存档、截图自检模式
 assets/art/              四季花园与室内像素底图（1492x995）
-tests/                   无头自动测试：smoke（经营玩法）、e2e（进出门）、soak（4x 压力）
+tests/                   无头自动测试：smoke（经营玩法）、e2e（进出门）、persist（双启动持久化）、soak（4x 压力）
 ```
 
 ## 开发 / 运行
@@ -45,6 +45,7 @@ godot --path .
 # 无头测试
 godot --headless --path . --script res://tests/smoke.gd
 godot --headless --path . --script res://tests/e2e.gd
+godot --headless --path . --script res://tests/persist.gd -- --save=user://persist_test_save.json
 godot --headless --path . --script res://tests/soak.gd -- --secs=30 --startday=20
 # 导出 Android debug APK（需 Android SDK + JDK17 + export_templates 4.6.3）
 godot --headless --path . --export-debug "Android" build/QuillmeadGarden.apk
