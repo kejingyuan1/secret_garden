@@ -39,7 +39,7 @@ const INSIDE_DOOR_RECT := Rect2(468.0, 440.0, 190.0, 480.0)
 const INSIDE_STAND := Vector2(712.0, 900.0)
 
 const PLAYER_START := Vector2(1140.0, 888.0)
-const MAX_PARTICLES := 300
+const MAX_PARTICLES := 200
 const PX := 3.0
 
 var main
@@ -382,6 +382,35 @@ func demo_open_door() -> void:
 	fade_dir = 0
 
 
+func reset_after_restart() -> void:
+	## 重开新档时把场景动态状态清回初始（不影响底图与 sim）
+	fruits.clear()
+	particles.clear()
+	spawn_acc.clear()
+	feed_pos = Vector2(-1.0, -1.0)
+	feed_timer = 0.0
+	fruit_timer = 7.0
+	mode = "outside"
+	player.pos = PLAYER_START
+	player.facing = 1
+	player.walking = false
+	player.phase = 0.0
+	(player.path as Array).clear()
+	pending_walk = ""
+	entering = false
+	enter_timer = 0.0
+	door_open = 0.0
+	door_close_timer = 0.0
+	fade = 0.0
+	fade_dir = 0
+	pending_switch = ""
+	fish.clear()
+	_seed_fish()
+	for r in rain_spots:
+		r.y = rng.randf_range(GARDEN.position.y, GARDEN.end.y)
+		r.x = rng.randf_range(GARDEN.position.x, GARDEN.end.x)
+
+
 # ================================================================== 点击命中
 
 func _plot_center(i: int) -> Vector2:
@@ -533,7 +562,6 @@ func _spawn_particle(kind: String) -> void:
 	if particles.size() > MAX_PARTICLES:
 		particles = particles.slice(particles.size() - MAX_PARTICLES)
 
-
 func _spawn_particle_at(kind: String, at: Vector2) -> void:
 	_spawn_particle(kind)
 	var p: Dictionary = particles[particles.size() - 1]
@@ -680,13 +708,11 @@ func _draw_fish() -> void:
 		_px_circle(Vector2.ZERO, sz * 0.9, Color(0.05, 0.15, 0.25, 0.25))
 		draw_set_transform(pos, ang, Vector2(1.0, 0.62))
 		var wag: float = sin(float(f.phase)) * 5.0
-		# 尾巴（带深色描边）
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(-sz * 0.55, 0.0),
-			Vector2(-sz * 1.85, -sz * 0.85 + wag),
-			Vector2(-sz * 1.5, wag),
-			Vector2(-sz * 1.85, sz * 0.85 + wag),
-		]), col.darkened(0.5))
+		# 尾巴：两条粗线组成分叉鳍（不用多边形，避免三角剖分原生崩溃）
+		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, -sz * 0.8 + wag), col.darkened(0.5), sz * 0.62)
+		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, sz * 0.8 + wag), col.darkened(0.5), sz * 0.62)
+		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, -sz * 0.8 + wag), col, sz * 0.36)
+		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, sz * 0.8 + wag), col, sz * 0.36)
 		# 身体：深描边 → 底色 → 斑块 → 高光
 		_px_circle(Vector2.ZERO, sz + 3.0, col.darkened(0.6), 3.0)
 		_px_ellipse(Vector2.ZERO, sz, sz * 0.78, col, 3.0)
@@ -845,15 +871,18 @@ func _draw_fruit_pumpkin(c: Vector2, rx: float, ry: float, col: Color, alpha: fl
 
 
 func _draw_fruit_carrot(c: Vector2, r: float, col: Color, alpha: float) -> void:
-	draw_colored_polygon(PackedVector2Array([
-		c + Vector2(-r * 1.08, -r * 0.66), c + Vector2(r * 1.08, -r * 0.66), c + Vector2(0.0, r * 1.15),
-	]), _a(col.darkened(0.58), alpha))
-	draw_colored_polygon(PackedVector2Array([
-		c + Vector2(-r * 0.86, -r * 0.5), c + Vector2(r * 0.86, -r * 0.5), c + Vector2(0.0, r * 0.88),
-	]), _a(col, alpha))
-	for k in 3:
-		draw_rect(Rect2(c.x - r * 0.42 + float(k) * 2.0, c.y - r * 0.28 + float(k) * r * 0.3, r * 0.84 - float(k) * 7.0, 3.0), _a(col.darkened(0.24), alpha))
-	draw_rect(Rect2(c.x - r * 0.3, c.y - r * 0.34, 4.0, r * 0.5), _a(col.lightened(0.36), alpha))
+	# 露土的胡萝卜上半截：像素台阶倒三角（描边 → 填色 → 高光），不用多边形
+	var widths := [2.1, 1.7, 1.3, 0.9, 0.5]
+	var rh: float = r * 0.34
+	for k in widths.size():
+		var w0: float = r * float(widths[k]) * 1.12
+		draw_rect(Rect2(c.x - w0, c.y - r * 0.62 + float(k) * rh, w0 * 2.0, rh + 2.0), _a(col.darkened(0.58), alpha))
+	for k in widths.size():
+		var w1: float = r * float(widths[k])
+		draw_rect(Rect2(c.x - w1, c.y - r * 0.62 + float(k) * rh, w1 * 2.0, rh), _a(col, alpha))
+	draw_rect(Rect2(c.x - r * 0.3, c.y - r * 0.42, 4.0, rh * 2.0), _a(col.lightened(0.36), alpha))
+	for k in 2:
+		draw_rect(Rect2(c.x - r * 0.34, c.y - r * 0.30 + float(k) * rh, r * 0.66, 3.0), _a(col.darkened(0.24), alpha))
 
 
 func _draw_fruit_onion(c: Vector2, r: float, col: Color, alpha: float) -> void:
@@ -894,9 +923,9 @@ func _draw_dead_plant(base: Vector2) -> void:
 func _draw_drop_icon(c: Vector2) -> void:
 	_px_circle(c + Vector2(0.0, 4.0), 10.0, Color("#1d4a72"))
 	_px_circle(c + Vector2(0.0, 4.0), 7.0, Color("#5fb6ef"))
-	draw_colored_polygon(PackedVector2Array([
-		c + Vector2(-5.0, -5.0), c + Vector2(5.0, -5.0), c + Vector2(0.0, -16.0),
-	]), Color("#5fb6ef"))
+	draw_rect(Rect2(c.x - 6.0, c.y - 10.0, 12.0, 4.0), Color("#5fb6ef"))
+	draw_rect(Rect2(c.x - 4.0, c.y - 14.0, 8.0, 4.0), Color("#5fb6ef"))
+	draw_rect(Rect2(c.x - 2.0, c.y - 18.0, 4.0, 4.0), Color("#5fb6ef"))
 	draw_rect(Rect2(c.x - 3.0, c.y + 0.0, 3.0, 3.0), Color("#d6f1ff"))
 
 
@@ -928,11 +957,9 @@ func _draw_door_state() -> void:
 		var hinge_x: float = r.position.x + 1.0
 		var top_y: float = r.position.y + 4.0
 		var bot_y: float = r.position.y + r.size.y - 2.0
-		draw_colored_polygon(PackedVector2Array([
-			Vector2(hinge_x, top_y), Vector2(hinge_x - leaf_w, top_y + 5.0),
-			Vector2(hinge_x - leaf_w, bot_y + 2.0), Vector2(hinge_x, bot_y),
-		]), Color("#c98a4a"))
+		draw_rect(Rect2(hinge_x - leaf_w, top_y + 3.0, leaf_w, bot_y - top_y - 2.0), Color("#c98a4a"))
 		draw_rect(Rect2(hinge_x - leaf_w + 3.0, top_y + 10.0, 4.0, bot_y - top_y - 16.0), Color("#e3a563"))
+		draw_rect(Rect2(hinge_x - leaf_w, top_y + 3.0, leaf_w, 3.0), Color("#e3a563"))
 
 
 # ------------------------------------------------------------------ 角色
@@ -1013,7 +1040,12 @@ func _draw_particles() -> void:
 				var ga: float = 0.28 * clampf(life / float(p.max_life), 0.0, 1.0)
 				var dir: float = 1.0 if float(p.vel.x) >= 0.0 else -1.0
 				draw_arc(pos, 24.0, -0.95, 0.95, 8, Color(1.0, 1.0, 1.0, ga), 3.0)
-				draw_rect(Rect2(pos.x - 30.0 * dir, pos.y + 14.0, 42.0 * dir, 3.0), Color(1.0, 1.0, 1.0, ga * 0.8))
+				var gl: float = 42.0 * dir
+				var gx: float = pos.x - 30.0 * dir
+				if gl < 0.0:
+					gx += gl
+					gl = -gl
+				draw_rect(Rect2(gx, pos.y + 14.0, gl, 3.0), Color(1.0, 1.0, 1.0, ga * 0.8))
 			"bubble":
 				draw_arc(pos, float(p.size), 0.0, TAU, 12, Color(1.0, 1.0, 1.0, 0.85 * clampf(life / 1.2, 0.0, 1.0)), 2.0)
 			"ripple":

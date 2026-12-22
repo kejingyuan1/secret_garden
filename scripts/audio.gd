@@ -35,6 +35,7 @@ func play(sound: String) -> void:
 	if not enabled:
 		return
 	if streams.has(sound):
+		sfx.stop()
 		sfx.stream = streams[sound]
 		sfx.play()
 

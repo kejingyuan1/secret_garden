@@ -1,5 +1,6 @@
 extends Node2D
-## 入口：串联模拟核心（sim）、花园世界（world）、信息面板（hud）与合成音效（audio）。
+## 入口：串联模拟核心（sim）、花园世界（world）、信息面板（hud）与合成音效（audio），
+## 处理点击/触摸分发、结算弹层按钮、自动存档与截图自检。
 
 const SimScript := preload("res://scripts/sim.gd")
 const AudioScript := preload("res://scripts/audio.gd")
@@ -54,11 +55,11 @@ func _process(delta: float) -> void:
 		if shot_frames == 60 and not shot_done:
 			shot_done = true
 			_save_shot()
-	if not no_save:
+	if shot_mode == "":
 		var events: Array = sim.advance(delta)
 		_apply_events(events)
 		save_timer += delta
-		if save_timer >= 5.0 or (sim.dirty_save and save_timer >= 1.0):
+		if not no_save and (save_timer >= 5.0 or (sim.dirty_save and save_timer >= 1.0)):
 			save_timer = 0.0
 			sim.save_game()
 	hover_plot = world.plot_at(get_viewport().get_mouse_position())
@@ -71,7 +72,12 @@ func _apply_events(events: Array) -> void:
 		world.on_new_day(ev)
 		for m in (ev.messages as Array):
 			sim.push_log(String(m))
-	audio.play("chime")
+	if sim.result == "lost":
+		audio.play("deny")
+	elif sim.result == "won":
+		audio.play("harvest")
+	else:
+		audio.play("chime")
 
 
 func _unhandled_input(event: InputEvent) -> void:
@@ -88,6 +94,16 @@ func _unhandled_input(event: InputEvent) -> void:
 func _on_click(pos: Vector2) -> void:
 	if sim == null:
 		return
+	# 0) 结算弹层（未确认时屏蔽其他操作）
+	if sim.result != "" and not sim.result_ack:
+		var act: String = hud.hit_overlay_action(pos)
+		if act == "continue":
+			sim.result_ack = true
+			sim.dirty_save = true
+			audio.play("click")
+		elif act == "restart":
+			_restart_game()
+		return
 	if world.fade > 0.02:
 		return
 	# 室内：只能点门回到花园
@@ -96,7 +112,7 @@ func _on_click(pos: Vector2) -> void:
 			if world.exit_house():
 				audio.play("door")
 		return
-	# 1) HUD 按钮
+	# 1) HUD 速度按钮
 	var b: String = hud.hit_button(pos)
 	if b != "":
 		match b:
@@ -112,6 +128,17 @@ func _on_click(pos: Vector2) -> void:
 				_apply_events(sim.skip_day())
 		sim.dirty_save = true
 		audio.play("click")
+		return
+	# 1b) 村舍商店升级
+	var sh: String = hud.hit_shop(pos)
+	if sh != "":
+		var r: String = sim.buy_upgrade(sh)
+		if r != "":
+			sim.push_log(r)
+			audio.play("harvest" if r.begins_with("Bought") else "deny")
+			sim.dirty_save = true
+		else:
+			audio.play("deny")
 		return
 	# 2) 作物行（选种）
 	var ci: int = hud.hit_crop(pos)
@@ -129,13 +156,18 @@ func _on_click(pos: Vector2) -> void:
 		if msg != "":
 			sim.push_log(msg)
 			sim.dirty_save = true
-			if msg.begins_with("Watered") or msg.begins_with("Planted"):
+			if msg.begins_with("Watered"):
 				world.spawn_drops(pi)
-				audio.play("drop" if msg.begins_with("Watered") else "plant")
+				audio.play("drop")
+			elif msg.begins_with("Planted"):
+				world.spawn_drops(pi)
+				audio.play("plant")
 			elif msg.begins_with("Harvested"):
 				audio.play("harvest")
 			elif msg.begins_with("Cleared"):
 				audio.play("plant")
+			else:
+				audio.play("deny")
 		else:
 			audio.play("deny")
 		return
@@ -156,16 +188,23 @@ func _on_click(pos: Vector2) -> void:
 			sim.push_log("The pond is frozen solid.")
 			audio.play("deny")
 		return
-	# 6) 树下落果：拾取
+	# 6) 树下落果：拾取换钱
 	var fi: int = world.fruit_at(pos)
 	if fi >= 0:
 		var fname: String = world.collect_fruit(fi)
 		if fname != "":
-			sim.counters.harvested = int(sim.counters.harvested) + 1
-			sim.push_log("Picked a fallen %s." % fname)
+			var gain: int = sim.add_fruit_income()
+			sim.push_log("Picked a fallen %s. +%dc" % [fname, gain])
 			sim.dirty_save = true
 			audio.play("harvest")
 		return
+
+
+func _restart_game() -> void:
+	sim.new_game()
+	world.reset_after_restart()
+	hover_plot = -1
+	audio.play("chime")
 
 
 # ------------------------------------------------------------------ 通知
@@ -201,6 +240,7 @@ func _setup_shot_state() -> void:
 			sim.total_day = 6.0
 		"summer":
 			sim.total_day = 27.0
+			sim._open_week(4, "Summer")
 			_set_plots([
 				[0, 0, 1.00], [1, 2, 0.85], [2, 5, 0.40], [3, 2, 0.55],
 				[4, 0, 0.62], [5, 2, 1.00], [6, 5, 0.30], [7, 0, 1.00], [8, 5, 1.00],
@@ -208,6 +248,7 @@ func _setup_shot_state() -> void:
 			world.fruits.append({"pos": Vector2(1590.0, 420.0), "vy": 0.0, "landed": true, "land_y": 420.0, "t": 30.0, "col": Color("#e0483a"), "r": 12.0})
 		"autumn":
 			sim.total_day = 48.0
+			sim._open_week(7, "Autumn")
 			_set_plots([
 				[0, 4, 1.00], [1, 1, 0.70], [2, 3, 1.00], [3, 4, 0.90],
 				[4, 6, 0.60], [5, 1, 1.00], [6, 3, 0.45], [7, 4, 1.00], [8, 6, 1.00],
@@ -215,11 +256,13 @@ func _setup_shot_state() -> void:
 			world.fruits.append({"pos": Vector2(1560.0, 430.0), "vy": 0.0, "landed": true, "land_y": 430.0, "t": 30.0, "col": Color("#e8a03a"), "r": 12.0})
 		"winter":
 			sim.total_day = 69.0
+			sim._open_week(10, "Winter")
 			_set_plots([
 				[4, 0, 0.0, false, true], [7, 1, 0.0, false, true],
 			])
 		"feed":
 			sim.total_day = 27.5
+			sim._open_week(4, "Summer")
 			_set_plots([
 				[0, 0, 1.00], [1, 2, 0.85], [2, 5, 0.40], [4, 0, 0.55],
 				[5, 2, 1.00], [7, 5, 1.00],
@@ -234,6 +277,23 @@ func _setup_shot_state() -> void:
 		"door":
 			sim.total_day = 6.0
 			world.demo_open_door()
+		"lost":
+			sim.total_day = 30.0
+			sim.hearts = 0
+			sim.result = "lost"
+			sim.orders_done = 1
+			sim.score = 64
+			sim.coins = 21
+		"won":
+			sim.total_day = 84.0
+			sim.hearts = 2
+			sim.result = "won"
+			sim.orders_done = 17
+			sim.score = 612
+			sim.coins = 88
+		"shop":
+			sim.total_day = 10.0
+			sim.coins = 64
 		_:
 			sim.total_day = 6.0
 
