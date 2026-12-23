@@ -74,6 +74,7 @@ var tex_sparrow: Texture2D
 var tree_shake: float = 0.0
 var mouse_local := Vector2(-1.0, -1.0)
 var door_confirm_pending: bool = false
+var ext_patches: Array = []
 
 # 角色与进出屋状态机
 var mode: String = "outside"
@@ -133,6 +134,20 @@ func _ready() -> void:
 		"e": Color("#14100c"), "y": Color("#e8a636"),
 	})
 	_seed_critters()
+	_seed_ext_patches()
+
+
+func _seed_ext_patches() -> void:
+	ext_patches.clear()
+	var er := RandomNumberGenerator.new()
+	er.seed = 20261224
+	for i in 90:
+		ext_patches.append({
+			"x": er.randf_range(GARDEN.position.x + 24.0, GARDEN.end.x - 24.0),
+			"y": er.randf_range(1006.0, 1840.0),
+			"r": er.randf_range(14.0, 42.0),
+			"tone": i % 2,
+		})
 
 
 func _make_pixel_tex(rows: Array, pal: Dictionary) -> Texture2D:
@@ -391,7 +406,7 @@ func _clamp_pond(p: Vector2) -> Vector2:
 
 func poke_prop(pos: Vector2) -> String:
 	## 花草、灌木、藤架、烟囱、石灯、篱笆等：点哪都有可见反馈
-	if mode != "outside" or not GARDEN.has_point(pos):
+	if mode != "outside" or not yard_rect().has_point(pos):
 		return ""
 	var chimney := Rect2(720.0, 82.0, 100.0, 96.0)
 	if chimney.has_point(pos):
@@ -419,7 +434,8 @@ func poke_prop(pos: Vector2) -> String:
 				_spawn_particle_at(kind, fl + Vector2(rng.randf_range(-36.0, 36.0), rng.randf_range(-30.0, 20.0)))
 			return "石灯叮了一声。" if kind == "sparkle" else "花丛里飘起花瓣。"
 	# 篱笆（上下边缘）
-	if pos.y < GARDEN.position.y + 60.0 or pos.y > GARDEN.end.y - 60.0 or pos.x < GARDEN.position.x + 46.0 or pos.x > GARDEN.end.x - 46.0:
+	var yr: Rect2 = yard_rect()
+	if pos.y < yr.position.y + 60.0 or pos.y > yr.end.y - 42.0 or pos.x < yr.position.x + 46.0 or pos.x > yr.end.x - 46.0:
 		for k in 4:
 			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0)))
 		return "轻轻敲了敲木篱笆。"
@@ -430,9 +446,10 @@ func walk_to(pos: Vector2) -> bool:
 	## 点空地：农夫走过去，脚下带起尘土
 	if mode != "outside" or fade_dir != 0 or entering or bool(player.walking):
 		return false
+	var yr: Rect2 = yard_rect()
 	var dest := Vector2(
-		clampf(pos.x, GARDEN.position.x + 40.0, GARDEN.end.x - 40.0),
-		clampf(pos.y, GARDEN.position.y + 60.0, GARDEN.end.y - 30.0)
+		clampf(pos.x, yr.position.x + 40.0, yr.end.x - 40.0),
+		clampf(pos.y, yr.position.y + 60.0, yr.end.y - 30.0)
 	)
 	if dest.distance_to(player.pos) < 12.0:
 		return false
@@ -754,8 +771,21 @@ func reset_after_restart() -> void:
 
 # ================================================================== 点击命中
 
+func yard_rect() -> Rect2:
+	## 当前庭院世界边界：随庭院等级向下扩展，未来可对接大地图绝对坐标
+	var extra_y: float = 0.0
+	if sim != null:
+		extra_y = float(sim.yard_spec().extra_y)
+	return Rect2(GARDEN.position.x, GARDEN.position.y, GARDEN.size.x, GARDEN.size.y + extra_y)
+
+
 func _plot_center(i: int) -> Vector2:
-	return Vector2(float(BED_COLS[i % 3]), float(BED_ROWS[i / 3]))
+	var col: int = i % 3
+	var row: int = i / 3
+	if row < BED_ROWS.size():
+		return Vector2(float(BED_COLS[col]), float(BED_ROWS[row]))
+	# 扩展区菜畦：从原庭院下沿之外开始，每排 145 像素
+	return Vector2(float(BED_COLS[col]), 1118.0 + float(row - BED_ROWS.size()) * 145.0)
 
 
 func _plot_rect(i: int) -> Rect2:
@@ -764,12 +794,38 @@ func _plot_rect(i: int) -> Rect2:
 
 
 func plot_at(pos: Vector2) -> int:
-	if mode != "outside" or not GARDEN.has_point(pos):
+	if mode != "outside" or sim == null or not yard_rect().has_point(pos):
 		return -1
-	for i in sim.PLOT_COUNT:
+	for i in sim.plots.size():
 		if _plot_rect(i).has_point(pos):
 			return i
 	return -1
+
+
+func fence_hit(pos: Vector2) -> bool:
+	## 外栅栏命中：作为围栏规划 / 大地图入口的点击位
+	if mode != "outside" or sim == null or int(sim.yard_level) <= 1:
+		return false
+	var r: Rect2 = yard_rect()
+	var band: float = 28.0
+	return (absf(pos.y - r.end.y) <= band and pos.x >= r.position.x and pos.x <= r.end.x) \
+		or (absf(pos.x - r.position.x) <= band and pos.y >= 1006.0 and pos.y <= r.end.y) \
+		or (absf(pos.x - r.end.x) <= band and pos.y >= 1006.0 and pos.y <= r.end.y)
+
+
+func fence_plan_info() -> Dictionary:
+	## 面向未来的围栏 / 大地图 / 多人庭院接口数据
+	if sim == null:
+		return {}
+	return {
+		"level": int(sim.yard_level),
+		"style": String(sim.yard.get("fence", {}).get("style", "木篱笆")),
+		"editable": bool(sim.yard.get("fence", {}).get("editable", false)),
+		"segments": sim.yard.get("fence", {}).get("segments", []),
+		"bounds": sim.yard.get("bounds", {}),
+		"owner": String(sim.yard.get("owner", "local")),
+		"multiplayer": bool(sim.yard.get("multiplayer", false)),
+	}
 
 
 func pond_contains(pos: Vector2) -> bool:
@@ -1033,8 +1089,13 @@ func _draw() -> void:
 
 
 func _draw_outside() -> void:
-	draw_rect(Rect2(GARDEN.position + Vector2(10.0, 12.0), GARDEN.size), Color(0, 0, 0, 0.30))
+	var yr: Rect2 = yard_rect()
+	draw_rect(Rect2(yr.position + Vector2(10.0, 12.0), yr.size), Color(0, 0, 0, 0.30))
+	if int(sim.yard_level) > 1:
+		_draw_yard_extension(yr)
 	_draw_garden_bg()
+	if int(sim.yard_level) > 1:
+		_draw_yard_seam(yr)
 	_draw_fish()
 	_draw_fruits()
 	_draw_plots()
@@ -1045,6 +1106,100 @@ func _draw_outside() -> void:
 	_draw_door_state()
 	_draw_player_at(player.pos, int(player.facing), bool(player.walking), 1.0, float(player.phase))
 	_draw_hover()
+
+
+func _draw_yard_extension(yr: Rect2) -> void:
+	## 庭院扩建区：程序化像素草地 + 明暗斑块 + 石径 + 花丛 + 外栅栏（零外部素材）
+	var season: String = sim.season_name()
+	var grass := Color("#7fcf3f")
+	var dark := Color("#68b432")
+	var light := Color("#92dc54")
+	var path_col := Color("#f2c46a")
+	var path_edge := Color("#d9a552")
+	var snow: float = snow_amount()
+	match season:
+		"Summer":
+			grass = Color("#7ec72c"); dark = Color("#63ab24"); light = Color("#98d646")
+		"Autumn":
+			grass = Color("#d9b120"); dark = Color("#ba9320"); light = Color("#e6c43a")
+		"Winter":
+			grass = Color("#e7edf5"); dark = Color("#cbd9e4"); light = Color("#f5f8fc")
+	var top: float = 1006.0
+	var ext := Rect2(GARDEN.position.x, top, GARDEN.size.x, yr.end.y - top)
+	draw_rect(ext, grass)
+	for gp in ext_patches:
+		var r: float = float(gp.r)
+		if gp.y - r < top + 10.0 or gp.y + r > yr.end.y - 44.0 \
+			or gp.x - r < GARDEN.position.x + 26.0 or gp.x + r > GARDEN.end.x - 26.0:
+			continue
+		var pc: Color = dark if int(gp.tone) == 0 else light
+		draw_circle(Vector2(gp.x, gp.y), r, pc)
+	# 连接原庭院南门的石板路
+	var road := Rect2(1108.0, top, 92.0, yr.end.y - top)
+	draw_rect(road, path_edge)
+	draw_rect(road.grow(-6.0), path_col)
+	for sy in range(int(top) + 18, int(yr.end.y) - 10, 48):
+		draw_rect(Rect2(1114.0, float(sy), 80.0, 3.0), Color(0.0, 0.0, 0.0, 0.08))
+	# 两侧花丛（像素小花）
+	for side in [GARDEN.position.x + 70.0, GARDEN.end.x - 70.0]:
+		for k in range(int(top) + 40, int(yr.end.y) - 40, 96):
+			var p := Vector2(side + sin(float(k) * 0.07) * 18.0, float(k))
+			_px_circle(p, 14.0, dark)
+			_px_circle(p, 10.0, light)
+			var fc: Color = [Color("#ffd6e6"), Color("#ffe066"), Color("#ff9a8a"), Color("#d9b3ff")][(k / 96) % 4]
+			_px_circle(p + Vector2(-5.0, -3.0), 4.0, fc)
+			_px_circle(p + Vector2(5.0, 3.0), 4.0, fc)
+	if snow > 0.03:
+		draw_rect(ext, Color(0.95, 0.98, 1.0, 0.55 * snow))
+	_draw_yard_fence(yr)
+
+
+func _draw_yard_seam(yr: Rect2) -> void:
+	## 覆盖原底图的最下沿木栅栏，让旧边界自然过渡到扩建区
+	var band := Rect2(GARDEN.position.x + 6.0, 1006.0, GARDEN.size.x - 12.0, 34.0)
+	var season: String = sim.season_name()
+	var grass := Color("#7fcf3f")
+	if season == "Summer":
+		grass = Color("#7ec72c")
+	elif season == "Autumn":
+		grass = Color("#d9b120")
+	elif season == "Winter":
+		grass = Color("#e7edf5")
+	draw_rect(band, grass)
+	# 保留南门石板通道
+	draw_rect(Rect2(1108.0, 1006.0, 92.0, 34.0), Color("#f2c46a"))
+	draw_rect(Rect2(1108.0, 1006.0, 92.0, 34.0), Color("#d9a552"), false, 2.0)
+
+
+func _draw_yard_fence(yr: Rect2) -> void:
+	## 外栅栏：跟随庭院等级外移，按围栏等级换色（未来可切换为自由围栏段）
+	var lv: int = int(sim.yard_level)
+	var wood := Color("#b57a42")
+	var wood_light := Color("#d89c5c")
+	var outline := Color("#4f321c")
+	if lv >= 4:
+		wood = Color("#9c6d44"); wood_light = Color("#c69562")
+	elif lv >= 3:
+		wood = Color("#c28048"); wood_light = Color("#e0a566")
+	var step: float = 26.0
+	var h: float = 34.0
+	var thick: float = 10.0
+	# 底部横栏（中间留门）
+	var y: float = yr.end.y - h
+	for x in range(int(yr.position.x), int(yr.end.x), int(step)):
+		if x > 1100.0 and x < 1210.0:
+			continue
+		draw_rect(Rect2(float(x) - 2.0, y - 2.0, thick + 4.0, h + 4.0), outline)
+		draw_rect(Rect2(float(x), y, thick, h), wood)
+		draw_rect(Rect2(float(x) + 1.0, y + 2.0, 3.0, h - 6.0), wood_light)
+	draw_rect(Rect2(yr.position.x, y + 9.0, 1100.0 - yr.position.x, 5.0), wood)
+	draw_rect(Rect2(1210.0, y + 9.0, yr.end.x - 1210.0, 5.0), wood)
+	# 左右两根纵栏（扩建段）
+	for x in [yr.position.x, yr.end.x - thick]:
+		for sy in range(1006, int(yr.end.y), int(step)):
+			draw_rect(Rect2(x - 2.0, float(sy) - 2.0, thick + 4.0, h + 4.0), outline)
+			draw_rect(Rect2(x, float(sy), thick, h), wood)
+			draw_rect(Rect2(x + 1.0, float(sy) + 2.0, 3.0, h - 6.0), wood_light)
 
 
 func _draw_garden_bg() -> void:
@@ -1156,10 +1311,12 @@ func _draw_plots() -> void:
 	var hover: int = -1
 	if main != null:
 		hover = main.hover_plot
-	for i in sim.PLOT_COUNT:
+	for i in sim.plots.size():
 		var p: Dictionary = sim.plots[i]
 		var c: Vector2 = _plot_center(i)
 		var soil := Rect2(c.x - BED_HALF_W, c.y - BED_HALF_H, BED_HALF_W * 2.0, BED_HALF_H * 2.0)
+		if i >= 9:
+			_draw_bed_frame(soil)
 		var wnd: float = wind()
 		var sway: float = wnd * (3.5 + 1.5 * sin(t * 1.9 + float(i) * 1.7))
 		var base := Vector2(c.x, c.y + 14.0)
@@ -1181,6 +1338,18 @@ func _draw_plots() -> void:
 			_draw_crop(sel, 0.0, base, sway, 0.45, true)
 		if i == hover:
 			draw_rect(soil.grow(7.0), Color(1.0, 1.0, 1.0, 0.85), false, 4.0)
+
+
+func _draw_bed_frame(soil: Rect2) -> void:
+	## 扩展区菜畦的木框与翻耕土（与底图 3×3 菜畦保持同风格）
+	draw_rect(soil.grow(10), Color("#3d2514"))
+	draw_rect(soil.grow(8), Color("#b57a42"))
+	draw_rect(soil.grow(8), Color("#6e4522"), false, 2.0)
+	draw_rect(soil, Color("#5a3820"))
+	draw_rect(soil, Color("#3d2514"), false, 2.0)
+	for k in 4:
+		draw_rect(Rect2(soil.position.x + 8.0, soil.position.y + 11.0 + float(k) * 16.0, soil.size.x - 16.0, 3.0), Color("#4a2c18"))
+	draw_rect(Rect2(soil.position.x + 2.0, soil.position.y + 2.0, soil.size.x - 4.0, 4.0), Color("#6b4526"))
 
 
 func _crop_texture(cid: String) -> Texture2D:
@@ -1395,7 +1564,7 @@ func _draw_hover() -> void:
 	if main == null:
 		return
 	var hp: int = main.hover_plot
-	if hp < 0 or hp >= sim.PLOT_COUNT:
+	if hp < 0 or hp >= sim.plots.size():
 		return
 	var c: Vector2 = _plot_center(hp)
 	var soil := Rect2(c.x - BED_HALF_W, c.y - BED_HALF_H, BED_HALF_W * 2.0, BED_HALF_H * 2.0)

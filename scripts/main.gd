@@ -4,7 +4,7 @@ extends Node2D
 
 const SimScript := preload("res://scripts/sim.gd")
 const AudioScript := preload("res://scripts/audio.gd")
-const ZOOM_MIN := 1.0
+const ZOOM_MIN := 0.55
 const ZOOM_MAX := 3.2
 const VIEW_CENTER := Vector2(1200.0, 540.0)
 
@@ -116,17 +116,30 @@ func _zoom_at(new_zoom: float, screen_pos: Vector2) -> void:
 
 
 func _clamp_camera() -> void:
-	if zoom <= 1.001:
+	if is_equal_approx(zoom, 1.0):
 		world.position = Vector2.ZERO
 		return
 	var z: float = zoom
-	var g: Rect2 = world.GARDEN
+	var g: Rect2 = world.yard_rect()
 	var min_x: float = 390.0 - g.end.x * z + 220.0
 	var max_x: float = 1920.0 - g.position.x * z - 220.0
 	var min_y: float = 0.0 - g.end.y * z + 220.0
 	var max_y: float = 1080.0 - g.position.y * z - 220.0
 	world.position.x = (min_x + max_x) * 0.5 if min_x > max_x else clampf(world.position.x, min_x, max_x)
 	world.position.y = (min_y + max_y) * 0.5 if min_y > max_y else clampf(world.position.y, min_y, max_y)
+
+
+func _fit_yard() -> void:
+	## 把整个庭院（含扩建区）居中放进取景框
+	var yr: Rect2 = world.yard_rect()
+	var fit: float = clampf(1000.0 / yr.size.y, ZOOM_MIN, 1.0)
+	if fit >= 0.999:
+		_zoom_at(1.0, VIEW_CENTER)
+		return
+	zoom = fit
+	world.scale = Vector2(fit, fit)
+	world.position = Vector2(1150.0, 540.0) - (yr.position + yr.size * 0.5) * fit
+	_clamp_camera()
 
 
 func _touch_dist() -> float:
@@ -166,7 +179,7 @@ func _unhandled_input(event: InputEvent) -> void:
 		return
 	if event is InputEventMouseMotion and pointer_down:
 		var mm: InputEventMouseMotion = event
-		if zoom > 1.01 and (mm.position - pointer_start).length() > 10.0:
+		if absf(zoom - 1.0) > 0.01 and (mm.position - pointer_start).length() > 10.0:
 			pointer_moved = true
 		if pointer_moved:
 			world.position += mm.relative
@@ -201,7 +214,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				_zoom_at(zoom * nd / pinch_dist, _touch_mid())
 			pinch_dist = nd
 			pointer_moved = true
-		elif pointer_down and zoom > 1.01:
+		elif pointer_down and absf(zoom - 1.0) > 0.01:
 			if (sd.position - pointer_start).length() > 12.0:
 				pointer_moved = true
 			if pointer_moved:
@@ -237,9 +250,10 @@ func _on_click(pos: Vector2) -> void:
 			hud.hide_dialog()
 			world.start_enter()
 			audio.play("door")
-		elif dact == "cancel":
+		elif dact == "cancel" or dact == "close":
 			hud.hide_dialog()
-			world.cancel_door()
+			if dact == "cancel":
+				world.cancel_door()
 			audio.play("click")
 		return
 	# 2) 右下角缩放控件
@@ -287,9 +301,26 @@ func _on_click(pos: Vector2) -> void:
 		else:
 			audio.play("deny")
 		return
-	# 5) 村舍商店升级
+	# 5) 村舍商店 / 庭院升级 / 围栏规划入口
 	var sh: String = hud.hit_shop(pos)
 	if sh != "":
+		if sh == "fence":
+			_show_fence_dialog()
+			audio.play("click")
+			return
+		if sh == "yard":
+			var yr: String = sim.upgrade_yard()
+			if yr != "":
+				sim.push_log(yr)
+				var ok: bool = yr.contains("扩建为")
+				audio.play("harvest" if ok else "deny")
+				if ok:
+					_fit_yard()
+				world.spawn_float_text(world._plot_center(9 if sim.yard_level > 1 else 0) + Vector2(0.0, -60.0),
+					"庭院扩建！" if ok else "金币不足", Color("#8fdc5a") if ok else Color("#ff9a8a"))
+			else:
+				audio.play("deny")
+			return
 		var sr: String = sim.buy_upgrade(sh)
 		if sr != "":
 			sim.push_log(sr)
@@ -392,7 +423,12 @@ func _on_click(pos: Vector2) -> void:
 		audio.play("click")
 		world.spawn_float_text(Vector2(world.CANOPY_CX, world.CANOPY_CY + 60.0), "摇了摇树", Color("#ffd0e2"))
 		return
-	# 13) 花草/灌木/藤架/烟囱/石灯/篱笆
+	# 13) 外栅栏：围栏规划 / 大地图入口
+	if world.fence_hit(wpos):
+		_show_fence_dialog()
+		audio.play("click")
+		return
+	# 14) 花草/灌木/藤架/烟囱/石灯/篱笆
 	var prop_msg: String = world.poke_prop(wpos)
 	if prop_msg != "":
 		sim.push_log(prop_msg)
@@ -402,6 +438,12 @@ func _on_click(pos: Vector2) -> void:
 	# 14) 空地：农夫走过去
 	if world.walk_to(wpos):
 		audio.play("click")
+
+
+func _show_fence_dialog() -> void:
+	var info: Dictionary = world.fence_plan_info()
+	var body: String = "当前为%s，庭院边界随等级外扩。自由围栏、多人庭院与大地图迁徙已预留围栏段与归属数据，将在后续版本开放。" % String(info.get("style", "木篱笆"))
+	hud.show_dialog("围栏规划 · 大地图入口", body, [{"id": "close", "label": "知道了"}])
 
 
 func _restart_game() -> void:
@@ -504,6 +546,12 @@ func _setup_shot_state() -> void:
 		"shop":
 			sim.total_day = 10.0
 			sim.coins = 64
+		"yard3":
+			sim.total_day = 6.0
+			sim.coins = 300
+			sim.upgrade_yard()
+			sim.upgrade_yard()
+			world.position = Vector2(0.0, -247.0)
 		_:
 			sim.total_day = 6.0
 

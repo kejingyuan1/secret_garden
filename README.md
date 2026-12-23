@@ -2,11 +2,13 @@
 
 一个会随时间生长、可缩放、可经营的中文像素风花园 Android 游戏（Godot 4.6 / GDScript）。
 
-## 玩法（v4 全景交互版）
+## 玩法（v5 庭院升级版）
 
 - **目标**：经营花园完成每周集市订单；撑满 1 年（84 天）通关；5 颗爱心被漏单扣光则失败。结算弹层可「继续经营」或「新开花园」。
 - **时间**：1 个游戏日 = 真实 60 秒；1 年 = 春 / 夏 / 秋 / 冬 4 季 × 3 周 × 7 天。正式版**不含加速/跳天面板**，结算弹层未确认时时间冻结。
-- **画面缩放与平移**：右下角 `＋ / 复位 / －` 按钮；手机双指捏合缩放、单指拖拽平移；桌面滚轮缩放、按住左键拖拽。缩放范围 1.0×~3.2×，HUD 固定在屏幕坐标，世界点击自动做坐标转换。
+- **画面缩放与平移**：右下角 `＋ / 复位 / －` 按钮；手机双指捏合缩放、单指拖拽平移；桌面滚轮缩放、按住左键拖拽。缩放范围 0.55×~3.2×（缩小可看全扩建后的大院），HUD 固定在屏幕坐标，世界点击自动做坐标转换。
+- **庭院升级制度**：6 级庭院（初建小院 9 格 → 南扩小院 12 格 → 宽田庭院 15 格 → 围合大院 18 格 → 庄园庭院 21 格 → 植物庄园 24 格），每级扣金币解锁新一排木框菜畦、外栅栏随之下移、庭院面积真实扩大；升级后镜头自动缩放到能看全整个庭院。新地块与原有 9 块一样支持播种/浇水/收获/入背包。
+- **围栏规划入口（未来扩展位）**：商店「围栏规划 · 大地图入口」以及点击外栅栏均可打开说明弹框；存档中 `yard` 字典已预留 `fence.segments / editable / unlock_level`、`bounds`、`owner`、`multiplayer` 字段，供后续接入大地图、多人庭院与自由圈地。
 - **经济与背包**：初始 25 金币 / 5 爱心。收获作物先进入**背包/仓库**，在背包点「交付」供给订单、点「卖出」换金币（4~10c），也可直接点订单卡片一键交付。完成订单发赏金，全部完成再 +5c；落果拾取 +2c。金币和作物都为空时村里接济 4c 防死局。
 - **每周订单**：每周一生成 2 单（限定当季作物），周结算时若本周有未完成订单扣 1 爱心（每周最多扣 1），每完成一单回 1 爱心（上限 5）；冬季休耕不派单不扣心。第 1 周为教学单（收成熟甜菜根并交付）。
 - **菜畦（3×3）**：点空地播种；点生长中作物浇水；成熟后点击收获入背包。成熟 6 天不收会枯萎；非当季作物会枯萎（除非买温室）。
@@ -22,7 +24,7 @@
 
 ## 持久化
 
-存档在 `user://quillmead_save.json`（v3 JSON，含背包库存）。触发时机：每次有效点击立即落盘、有改动 0.5 秒内自动存、每 5 秒定时存、切后台 / 失焦 / 返回键 / 关窗各存一次。写盘用 `.tmp` + 原子改名（主档缺失时自动从 `.tmp` 恢复）。v1 / v2 旧档自动迁移，进度不清零。
+存档在 `user://quillmead_save.json`（v4 JSON，含背包库存、庭院等级与 `yard` 扩展数据）。触发时机：每次有效点击立即落盘、有改动 0.5 秒内自动存、每 5 秒定时存、切后台 / 失焦 / 返回键 / 关窗各存一次。写盘用 `.tmp` + 原子改名（主档缺失时自动从 `.tmp` 恢复）。v1 / v2 / v3 旧档自动迁移，进度不清零。
 
 ## 目录
 
@@ -38,7 +40,7 @@ assets/art/              四季花园与室内像素底图（2496x1664）
 assets/sprites/          农夫、锦鲤、7 种作物与幼苗/生长期 AI 像素精灵图
 assets/audio/            原创 3 分钟田园配乐 + 8 个原创音效（OGG）
 assets/fonts/            内嵌开源 Noto Sans SC（OFL）
-tests/                   无头自动测试：smoke / e2e / persist / input / zoom / soak
+tests/                   无头自动测试：smoke / e2e / persist / input / zoom / yard / soak
 tools/make_audio.py      原创配乐与音效合成脚本
 ```
 
@@ -52,6 +54,7 @@ godot --headless --path . --script res://tests/smoke.gd
 godot --headless --path . --script res://tests/e2e.gd
 godot --headless --path . --script res://tests/input.gd
 godot --headless --path . --script res://tests/zoom.gd
+godot --headless --path . --script res://tests/yard.gd
 godot --headless --path . --script res://tests/persist.gd -- --save=user://persist_test_save.json
 godot --headless --path . --script res://tests/soak.gd -- --secs=30 --startday=20
 godot --headless --path . --export-debug "Android" build/QuillmeadGarden.apk

@@ -15,14 +15,14 @@ const SEASON_COLORS := {
 	"Winter": Color("#8fd0f0"),
 }
 const SEASON_CN := {"Spring": "春", "Summer": "夏", "Autumn": "秋", "Winter": "冬"}
-const BAG_TOP := 420.0
-const BAG_ROW_H := 36.0
-const ROWS_TOP := 608.0
-const ROW_H := 30.0
-const ROW_BOX_H := 28.0
-const SHOP_TOP := 862.0
-const SHOP_H := 42.0
-const SHOP_GAP := 6.0
+const BAG_TOP := 414.0
+const BAG_ROW_H := 34.0
+const ROWS_TOP := 558.0
+const ROW_H := 28.0
+const ROW_BOX_H := 26.0
+const SHOP_TOP := 796.0
+const SHOP_H := 40.0
+const SHOP_GAP := 4.0
 const OV_BOX := Rect2(738.0, 250.0, 800.0, 470.0)
 const OV_BTN_Y := 632.0
 const DLG_BOX := Rect2(680.0, 330.0, 760.0, 300.0)
@@ -52,8 +52,8 @@ func _process(_delta: float) -> void:
 
 func _build_rects() -> void:
 	shop_rects.clear()
-	var sids := ["can", "greenhouse"]
-	for i in 2:
+	var sids := ["can", "greenhouse", "yard", "fence"]
+	for i in sids.size():
 		shop_rects.append({
 			"rect": Rect2(PAD_L, SHOP_TOP + float(i) * (SHOP_H + SHOP_GAP), CONTENT_W, SHOP_H),
 			"id": sids[i],
@@ -92,7 +92,7 @@ func _ensure_layout() -> void:
 	# 背包行按当前库存重建
 	bag_rects.clear()
 	var items: Array = sim.bag_items()
-	for i in mini(items.size(), 4):
+	for i in mini(items.size(), 3):
 		var y: float = BAG_TOP + float(i) * BAG_ROW_H
 		bag_rects.append({
 			"rect": Rect2(30.0, y, 352.0, 32.0),
@@ -241,22 +241,22 @@ func _draw() -> void:
 	_draw_orders()
 	_text(PAD_L, 368.0, sim.next_hint(), 16, Color("#ffe08a"))
 
-	draw_rect(Rect2(PAD_L, 386.0, CONTENT_W, 2.0), Color("#2c4033"))
-	_text(PAD_L, 406.0, "背包 / 仓库", 16, Color("#9fc4a8"))
-	_text_right(PAD_R, 406.0, "点订单交付 · 点卖出换钱", 12, Color("#5f7568"))
+	draw_rect(Rect2(PAD_L, 384.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 402.0, "背包 / 仓库", 16, Color("#9fc4a8"))
+	_text_right(PAD_R, 402.0, "点订单交付 · 点卖出换钱", 12, Color("#5f7568"))
 	_draw_bag()
 
-	draw_rect(Rect2(PAD_L, 576.0, CONTENT_W, 2.0), Color("#2c4033"))
-	_text(PAD_L, 596.0, "种子", 16, Color("#9fc4a8"))
-	_text_right(PAD_R, 596.0, "点击选择 · 单价", 12, Color("#5f7568"))
+	draw_rect(Rect2(PAD_L, 528.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 546.0, "种子", 16, Color("#9fc4a8"))
+	_text_right(PAD_R, 546.0, "点击选择 · 单价", 12, Color("#5f7568"))
 	_draw_crop_rows()
 
-	draw_rect(Rect2(PAD_L, 830.0, CONTENT_W, 2.0), Color("#2c4033"))
-	_text(PAD_L, 850.0, "村舍商店", 16, Color("#9fc4a8"))
+	draw_rect(Rect2(PAD_L, 766.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 784.0, "村舍商店 · 庭院升级", 16, Color("#9fc4a8"))
 	_draw_shop()
 
-	draw_rect(Rect2(PAD_L, 962.0, CONTENT_W, 2.0), Color("#2c4033"))
-	_text(PAD_L, 980.0, "日志", 14, Color("#7f9a85"))
+	draw_rect(Rect2(PAD_L, 978.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 996.0, "日志", 14, Color("#7f9a85"))
 	_draw_journal()
 
 	_draw_zoom_box()
@@ -307,9 +307,9 @@ func _draw_orders() -> void:
 func _draw_bag() -> void:
 	var items: Array = sim.bag_items()
 	if items.is_empty():
-		_text(PAD_L, 450.0, "背包空空的，去菜地收获吧。", 14, Color("#7f9488"))
+		_text(PAD_L, 438.0, "背包空空的，去菜地收获吧。", 14, Color("#7f9488"))
 		return
-	for i in mini(items.size(), 4):
+	for i in mini(items.size(), 3):
 		var b: Dictionary = bag_rects[i]
 		var it: Dictionary = items[i]
 		var r: Rect2 = b.rect
@@ -363,24 +363,50 @@ func _draw_shop() -> void:
 	for s in shop_rects:
 		var r: Rect2 = s.rect
 		var which: String = s.id
-		var owned: bool = bool(sim.upgrades.get(which, false))
-		var cost: int = sim.COST_CAN if which == "can" else sim.COST_GREENHOUSE
-		var title: String = "洒水壶 II" if which == "can" else "温室"
-		var note: String = "每天自动浇水" if which == "can" else "过季也能种"
-		draw_rect(r, Color("#182b1f") if owned else Color("#1b2a20"))
-		draw_rect(r, Color("#3f6b4a") if owned else Color("#44584a"), false, 2.0)
-		_text(r.position.x + 12.0, r.position.y + 27.0, title, 17, Color("#9fc4a8") if owned else Color("#ffffff"))
-		_text(r.position.x + 118.0, r.position.y + 26.0, note, 12, Color("#6f8f78") if owned else Color("#8aa892"))
-		if owned:
-			_text_right(r.end.x - 10.0, r.end.y - 13.0, "已购买", 14, Color("#8fdc5a"))
+		var title := ""
+		var note := ""
+		var right := ""
+		var right_col := Color("#ffe08a")
+		var bg := Color("#1b2a20")
+		var border := Color("#44584a")
+		if which == "can" or which == "greenhouse":
+			var owned: bool = bool(sim.upgrades.get(which, false))
+			var cost: int = sim.COST_CAN if which == "can" else sim.COST_GREENHOUSE
+			title = "洒水壶 II" if which == "can" else "温室"
+			note = "每天自动浇水" if which == "can" else "过季也能种"
+			bg = Color("#182b1f") if owned else bg
+			right = "已购买" if owned else "%d 金" % cost
+			right_col = Color("#8fdc5a") if owned else (Color("#ffe08a") if sim.coins >= cost else Color("#8a7a55"))
+		elif which == "yard":
+			var nxt: Dictionary = sim.next_yard_spec()
+			var spec: Dictionary = sim.yard_spec()
+			title = "庭院 Lv.%d · %s" % [sim.yard_level, String(spec.name)]
+			note = "已开垦 %d/%d 格" % [sim.plots.size(), sim.MAX_PLOTS]
+			bg = Color("#1d3324")
+			border = Color("#4f8a5c")
+			if nxt.is_empty():
+				right = "已满级"
+				right_col = Color("#8fdc5a")
+			else:
+				right = "扩到 Lv.%d · %d金" % [sim.yard_level + 1, int(nxt.cost)]
+				right_col = Color("#ffe08a") if sim.coins >= int(nxt.cost) else Color("#8a7a55")
 		else:
-			var col := Color("#ffe08a") if sim.coins >= cost else Color("#8a7a55")
-			_text_right(r.end.x - 10.0, r.position.y + 27.0, "%d 金" % cost, 16, col)
+			title = "围栏规划 · 大地图入口"
+			note = "自由圈地 / 多人庭院预留"
+			bg = Color("#1c2a30")
+			border = Color("#4a6a78")
+			right = "查看 ›"
+			right_col = Color("#9ad1f0")
+		draw_rect(r, bg)
+		draw_rect(r, border, false, 2.0)
+		_text(r.position.x + 12.0, r.position.y + 26.0, title, 16, Color("#ffffff"))
+		_text(r.position.x + 12.0, r.position.y + 37.0, note, 11, Color("#8aa892"))
+		_text_right(r.end.x - 10.0, r.position.y + 26.0, right, 14, right_col)
 
 
 func _draw_journal() -> void:
 	var lines: Array = sim.log_lines
-	var ly := 1000.0
+	var ly := 1014.0
 	if lines.is_empty():
 		_text(PAD_L, ly, "还没有记录，去菜地看看吧。", 13, Color("#7f9488"))
 		return

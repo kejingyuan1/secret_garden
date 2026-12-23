@@ -8,12 +8,13 @@ const WEEKS_PER_SEASON := 3
 const DAYS_PER_SEASON := 21      # 3 周 x 7 天
 const DAYS_PER_YEAR := 84        # 4 季
 const SECONDS_PER_DAY := 60.0    # 1x 速度下：真实 60 秒 = 游戏 1 天
-const PLOT_COUNT := 9
+const PLOT_COUNT := 9          # 初始菜畦数
+const MAX_PLOTS := 24          # 满级菜畦数
 const RIPE_KEEP_DAYS := 6.0      # 成熟后 6 天不收会枯萎
 const MAX_LOG := 6
 const MAX_DAYS_PER_FRAME := 20   # 单帧最多结算天数（防止卡顿后一次性结算爆量）
 const SAVE_PATH := "user://quillmead_save.json"
-const SAVE_VERSION := 3
+const SAVE_VERSION := 4
 
 const START_COINS := 25
 const START_HEARTS := 5
@@ -21,6 +22,16 @@ const COST_CAN := 28             # 洒水壶 II：每天自动浇水
 const COST_GREENHOUSE := 48      # 温室：过季作物也能生长
 const WEEK_BONUS := 5            # 一周订单全清的额外奖励
 const SEED_FALLBACK := 4         # 破产保护：无钱无作物时村里接济
+
+# 庭院升级阶梯：每级向下扩展 1 排（3 块地），同时外栅栏随之下移，庭院面积变大
+const YARD_LEVELS := [
+	{"name": "初建小院", "cost": 0, "plots": 9, "extra_y": 0.0, "fence": "木篱笆"},
+	{"name": "南扩小院", "cost": 45, "plots": 12, "extra_y": 145.0, "fence": "加固木篱笆"},
+	{"name": "宽田庭院", "cost": 95, "plots": 15, "extra_y": 290.0, "fence": "彩绘木篱笆"},
+	{"name": "围合大院", "cost": 165, "plots": 18, "extra_y": 435.0, "fence": "石基木栅栏"},
+	{"name": "庄园庭院", "cost": 260, "plots": 21, "extra_y": 580.0, "fence": "庄园雕花围栏"},
+	{"name": "植物庄园", "cost": 380, "plots": 24, "extra_y": 725.0, "fence": "自由围栏（待开放）"},
+]
 
 # 作物表：适种季节、成熟所需生长天数、形态、果实/根部色与叶色、种子价、出售价
 var CROPS: Array = [
@@ -51,6 +62,8 @@ var orders: Array = []            # 本周订单 [{items:{id:n}, have:{id:n}, re
 var inventory: Dictionary = {}    # 背包/仓库：作物 id -> 数量
 var upgrades: Dictionary = {"can": false, "greenhouse": false}
 var orders_done: int = 0
+var yard_level: int = 1
+var yard: Dictionary = {}        # 庭院扩展数据：边界/围栏段/归属/多人预留
 var result: String = ""           # "" | "won" | "lost"
 var result_ack: bool = false
 
@@ -75,6 +88,8 @@ func new_game() -> void:
 	orders = []
 	inventory = {}
 	orders_done = 0
+	yard_level = 1
+	yard = _make_yard_data(1)
 	result = ""
 	result_ack = false
 	plots.clear()
@@ -106,6 +121,61 @@ func _reset_plot(p: Dictionary) -> void:
 	p.watered = false
 	p.ripe_days = 0.0
 	p.dead = false
+
+
+# ------------------------------------------------------------------ 庭院升级
+
+func yard_spec() -> Dictionary:
+	return YARD_LEVELS[clampi(yard_level, 1, YARD_LEVELS.size()) - 1]
+
+
+func next_yard_spec() -> Dictionary:
+	var idx: int = clampi(yard_level, 1, YARD_LEVELS.size())
+	if idx >= YARD_LEVELS.size():
+		return {}
+	return YARD_LEVELS[idx]
+
+
+func _make_yard_data(level: int) -> Dictionary:
+	## 未来大地图 / 多人庭院 / 自由围院的预留数据结构
+	var spec: Dictionary = YARD_LEVELS[clampi(level, 1, YARD_LEVELS.size()) - 1]
+	return {
+		"level": level,
+		"name": String(spec.name),
+		"bounds": {"x": 392.0, "y": 42.0, "w": 1492.0, "h": 995.0 + float(spec.extra_y)},
+		"fence": {
+			"style": String(spec.fence),
+			"editable": false,
+			"segments": [],
+			"unlock_level": 6,
+		},
+		"plots": int(spec.plots),
+		"layout_version": 1,
+		"owner": "local",
+		"multiplayer": false,
+	}
+
+
+func upgrade_yard() -> String:
+	## 庭院扩建：扣金币解锁新一排菜畦并扩大庭院面积
+	if is_blocked():
+		return ""
+	var nxt: Dictionary = next_yard_spec()
+	if nxt.is_empty():
+		return "庭院已扩至最大，围栏自由规划将在大地图版本开放。"
+	var cost: int = int(nxt.cost)
+	if coins < cost:
+		return "金币不足：扩建%s需要 %d 金。" % [String(nxt.name), cost]
+	coins -= cost
+	yard_level += 1
+	var spec: Dictionary = yard_spec()
+	var target: int = int(spec.plots)
+	while plots.size() < target:
+		plots.append({"crop": -1, "growth": 0.0, "watered": false, "ripe_days": 0.0, "dead": false})
+	yard = _make_yard_data(yard_level)
+	score += 10
+	dirty_save = true
+	return "庭院扩建为%s！新开垦 %d 块菜地，外栅栏已外移。" % [String(spec.name), target - (int(YARD_LEVELS[yard_level - 2].plots))]
 
 
 func is_blocked() -> bool:
@@ -594,6 +664,8 @@ func to_dict() -> Dictionary:
 		"inventory": (inventory as Dictionary).duplicate(),
 		"upgrades": (upgrades as Dictionary).duplicate(),
 		"orders_done": orders_done,
+		"yard_level": yard_level,
+		"yard": (yard as Dictionary).duplicate(true),
 		"result": result,
 		"result_ack": result_ack,
 	}
@@ -602,32 +674,42 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> bool:
 	## 兼容 v1/v2 旧档：能读就迁移，读不出就调用方回退新档
 	var ver: int = int(data.get("version", 0))
-	if ver != SAVE_VERSION and ver != 1 and ver != 2:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3:
 		return false
 	var raw_plots = data.get("plots", [])
 	if typeof(raw_plots) != TYPE_ARRAY:
 		return false
-	if (raw_plots as Array).size() != PLOT_COUNT:
+	yard_level = clampi(int(data.get("yard_level", 1)), 1, YARD_LEVELS.size())
+	var expected_plots: int = int(yard_spec().plots)
+	if (raw_plots as Array).size() != expected_plots:
 		if ver == SAVE_VERSION:
 			return false
-		raw_plots = []
+		if (raw_plots as Array).size() < PLOT_COUNT:
+			raw_plots = []
 	total_day = maxf(0.0, float(data.get("total_day", 0.0)))
 	var sp: float = float(data.get("speed", 1.0))
 	speed = sp if (sp == 0.0 or sp == 1.0 or sp == 2.0 or sp == 4.0) else 1.0
 	selected_crop = clampi(int(data.get("selected_crop", 0)), 0, CROPS.size() - 1)
 	plots.clear()
-	if (raw_plots as Array).is_empty():
-		for i in PLOT_COUNT:
-			plots.append({"crop": -1, "growth": 0.0, "watered": false, "ripe_days": 0.0, "dead": false})
-	for rp in raw_plots:
-		var d: Dictionary = rp
-		plots.append({
+	for i in expected_plots:
+		plots.append({"crop": -1, "growth": 0.0, "watered": false, "ripe_days": 0.0, "dead": false})
+	for k in mini((raw_plots as Array).size(), expected_plots):
+		var d: Dictionary = raw_plots[k]
+		plots[k] = {
 			"crop": clampi(int(d.get("crop", -1)), -1, CROPS.size() - 1),
 			"growth": clampf(float(d.get("growth", 0.0)), 0.0, 1.0),
 			"watered": bool(d.get("watered", false)),
 			"ripe_days": maxf(0.0, float(d.get("ripe_days", 0.0))),
 			"dead": bool(d.get("dead", false)),
-		})
+		}
+	yard = _make_yard_data(yard_level)
+	var ry = data.get("yard", {})
+	if typeof(ry) == TYPE_DICTIONARY:
+		for key in yard.keys():
+			if (ry as Dictionary).has(key):
+				yard[key] = (ry as Dictionary)[key]
+	yard["level"] = yard_level
+	yard["plots"] = expected_plots
 	var cc = data.get("counters", {})
 	counters = {"watered": 0, "harvested": 0, "fed": 0}
 	if typeof(cc) == TYPE_DICTIONARY:
