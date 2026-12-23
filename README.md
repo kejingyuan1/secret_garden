@@ -53,7 +53,7 @@ godot --headless --path . --export-debug "Android" build/QuillmeadGarden.apk
 
 ## 素材与版权说明
 
-- 花园与室内底图：AI 生成（ImageGen），高分辨率原图保留在 `art_src/`（不参与打包）。
+- 花园与室内底图：AI 生成（ImageGen），高分辨率原图与 AI 原始精灵大图保留在 `art_src/`（不参与打包）。
 - 人物、锦鲤、7 种作物与幼苗/生长期贴图：AI 生成的独立像素精灵图（`assets/sprites/`），随风摆动/朝向/走路起伏由 `world.gd` 驱动。
 - 粒子、落果、门、天气：`world.gd` 程序化绘制。
 - 配乐：`assets/audio/pastoral.ogg`，约 3 分钟原创田园纯音乐（D 大调，72 BPM，长笛+分解和弦+弦垫+贝斯），由 `tools/make_audio.py` 合成，循环通过 finished 信号重播。
