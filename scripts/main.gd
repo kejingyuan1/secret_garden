@@ -6,7 +6,6 @@ const SimScript := preload("res://scripts/sim.gd")
 const AudioScript := preload("res://scripts/audio.gd")
 const ZOOM_MIN := 0.55
 const ZOOM_MAX := 3.2
-const VIEW_CENTER := Vector2(1200.0, 540.0)
 
 var sim
 var world: Node2D
@@ -25,6 +24,8 @@ var pinch_dist: float = 0.0
 var drag_candidate: String = ""
 var drag_id: String = ""
 var drag_last_local := Vector2.ZERO
+var last_vp_size := Vector2.ZERO
+var camera_pan := Vector2.ZERO
 
 # 截图自检模式（命令行 -- --shot=<mode> --shot-out=<png>）：不读写玩家存档
 var shot_mode: String = ""
@@ -51,6 +52,10 @@ func _ready() -> void:
 	audio = AudioScript.new()
 	audio.name = "Audio"
 	add_child(audio)
+	get_tree().set_auto_accept_quit(false)
+	last_vp_size = viewport_size()
+	world.position = centered_offset()
+	_clamp_camera()
 	if shot_mode != "":
 		_setup_shot_state()
 		if DisplayServer.get_name() != "headless":
@@ -68,7 +73,27 @@ func _parse_cmdline() -> void:
 			save_override = a.substr(7)
 
 
+func viewport_size() -> Vector2:
+	return get_viewport().get_visible_rect().size
+
+
+func centered_offset() -> Vector2:
+	## 自适应宽屏：把 1920x1080 设计画布居中，两侧多出的区域由草地填充，不留黑边
+	var vp: Vector2 = viewport_size()
+	return Vector2((vp.x - 1920.0) * 0.5, (vp.y - 1080.0) * 0.5)
+
+
+func view_center() -> Vector2:
+	var vp: Vector2 = viewport_size()
+	return Vector2(vp.x * 0.5 + 190.0, vp.y * 0.5)
+
+
 func _process(delta: float) -> void:
+	var vp: Vector2 = viewport_size()
+	if vp != last_vp_size:
+		last_vp_size = vp
+		_apply_camera()
+		_clamp_camera()
 	if shot_mode != "":
 		shot_frames += 1
 		if shot_frames == 60 and not shot_done:
@@ -107,6 +132,10 @@ func _apply_events(events: Array) -> void:
 
 # ------------------------------------------------------------------ 镜头
 
+func _apply_camera() -> void:
+	world.position = centered_offset() + camera_pan
+
+
 func _zoom_at(new_zoom: float, screen_pos: Vector2) -> void:
 	new_zoom = clampf(new_zoom, ZOOM_MIN, ZOOM_MAX)
 	if is_equal_approx(new_zoom, zoom):
@@ -115,33 +144,40 @@ func _zoom_at(new_zoom: float, screen_pos: Vector2) -> void:
 	zoom = new_zoom
 	world.scale = Vector2(zoom, zoom)
 	world.position = screen_pos - before * zoom
+	camera_pan = world.position - centered_offset()
 	_clamp_camera()
 
 
 func _clamp_camera() -> void:
 	if is_equal_approx(zoom, 1.0):
-		world.position = Vector2.ZERO
+		camera_pan = Vector2.ZERO
+		_apply_camera()
 		return
 	var z: float = zoom
+	var vp: Vector2 = viewport_size()
 	var g: Rect2 = world.yard_rect()
 	var min_x: float = 390.0 - g.end.x * z + 220.0
-	var max_x: float = 1920.0 - g.position.x * z - 220.0
+	var max_x: float = vp.x - g.position.x * z - 220.0
 	var min_y: float = 0.0 - g.end.y * z + 220.0
-	var max_y: float = 1080.0 - g.position.y * z - 220.0
-	world.position.x = (min_x + max_x) * 0.5 if min_x > max_x else clampf(world.position.x, min_x, max_x)
-	world.position.y = (min_y + max_y) * 0.5 if min_y > max_y else clampf(world.position.y, min_y, max_y)
+	var max_y: float = vp.y - g.position.y * z - 220.0
+	var base: Vector2 = centered_offset()
+	var px: float = (min_x + max_x) * 0.5 if min_x > max_x else clampf(world.position.x, min_x, max_x)
+	var py: float = (min_y + max_y) * 0.5 if min_y > max_y else clampf(world.position.y, min_y, max_y)
+	camera_pan = Vector2(px, py) - base
+	_apply_camera()
 
 
 func _fit_yard() -> void:
 	## 把整个庭院（含扩建区）居中放进取景框
 	var yr: Rect2 = world.yard_rect()
-	var fit: float = clampf(1000.0 / yr.size.y, ZOOM_MIN, 1.0)
+	var fit: float = clampf((viewport_size().y - 80.0) / yr.size.y, ZOOM_MIN, 1.0)
 	if fit >= 0.999:
-		_zoom_at(1.0, VIEW_CENTER)
+		_zoom_at(1.0, view_center())
 		return
 	zoom = fit
 	world.scale = Vector2(fit, fit)
-	world.position = Vector2(1150.0, 540.0) - (yr.position + yr.size * 0.5) * fit
+	world.position = Vector2(viewport_size().x * 0.5 + 190.0, viewport_size().y * 0.5) - (yr.position + yr.size * 0.5) * fit
+	camera_pan = world.position - centered_offset()
 	_clamp_camera()
 
 
@@ -155,13 +191,37 @@ func _touch_dist() -> float:
 func _touch_mid() -> Vector2:
 	var keys: Array = touches.keys()
 	if keys.size() < 2:
-		return VIEW_CENTER
+		return view_center()
 	return ((touches[keys[0]] as Vector2) + (touches[keys[1]] as Vector2)) * 0.5
 
 
 # ------------------------------------------------------------------ 输入
 
+func _on_back_pressed() -> void:
+	## 返回键/ESC 不直接退出：先保存，再弹确认框
+	if sim == null:
+		return
+	if not no_save:
+		sim.save_game()
+	if not hud.dialog.is_empty():
+		hud.hide_dialog()
+		return
+	if sim.result != "" and not sim.result_ack:
+		return
+	hud.show_dialog("要离开花园吗？", "进度已自动保存，下次打开可继续经营。", [
+		{"id": "stay", "label": "继续玩"},
+		{"id": "quit", "label": "退出游戏"},
+	])
+	audio.play("click")
+
+
 func _unhandled_input(event: InputEvent) -> void:
+	if event is InputEventKey:
+		var k: InputEventKey = event
+		if k.pressed and not k.echo and (k.keycode == KEY_ESCAPE or k.keycode == KEY_BACK):
+			_on_back_pressed()
+			get_viewport().set_input_as_handled()
+			return
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
 		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
@@ -290,6 +350,13 @@ func _on_click(pos: Vector2) -> void:
 			hud.hide_dialog()
 			world.start_enter()
 			audio.play("door")
+		elif dact == "stay":
+			hud.hide_dialog()
+			audio.play("click")
+		elif dact == "quit":
+			if sim != null and not no_save:
+				sim.save_game()
+			get_tree().quit()
 		elif dact == "cancel" or dact == "close":
 			hud.hide_dialog()
 			if dact == "cancel":
@@ -301,11 +368,11 @@ func _on_click(pos: Vector2) -> void:
 	if zid != "":
 		match zid:
 			"zoom_in":
-				_zoom_at(zoom * 1.25, VIEW_CENTER)
+				_zoom_at(zoom * 1.25, view_center())
 			"zoom_out":
-				_zoom_at(zoom / 1.25, VIEW_CENTER)
+				_zoom_at(zoom / 1.25, view_center())
 			"zoom_reset":
-				_zoom_at(1.0, VIEW_CENTER)
+				_zoom_at(1.0, view_center())
 		audio.play("click")
 		return
 	if world.fade > 0.02:
@@ -490,7 +557,7 @@ func _show_fence_dialog() -> void:
 
 func _restart_game() -> void:
 	hud.hide_dialog()
-	_zoom_at(1.0, VIEW_CENTER)
+	_zoom_at(1.0, view_center())
 	sim.new_game()
 	world.reset_after_restart()
 	hover_plot = -1
@@ -501,10 +568,12 @@ func _restart_game() -> void:
 
 func _notification(what: int) -> void:
 	var saving: bool = what == NOTIFICATION_APPLICATION_PAUSED or what == NOTIFICATION_WM_CLOSE_REQUEST \
-		or what == NOTIFICATION_APPLICATION_FOCUS_OUT or what == NOTIFICATION_WM_GO_BACK_REQUEST
+		or what == NOTIFICATION_APPLICATION_FOCUS_OUT
 	if saving:
 		if sim != null and not no_save:
 			sim.save_game()
+	elif what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		_on_back_pressed()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		hover_plot = -1
 		touches.clear()

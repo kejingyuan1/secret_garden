@@ -10,6 +10,7 @@ func _init() -> void:
 
 
 func _run() -> void:
+	get_root().size = Vector2i(1920, 1080)
 	var main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame

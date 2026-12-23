@@ -15,6 +15,7 @@ func _init() -> void:
 
 
 func _run() -> void:
+	get_root().size = Vector2i(1920, 1080)
 	var abs_save: String = ProjectSettings.globalize_path(TEST_SAVE)
 	var abs_tmp: String = abs_save + ".tmp"
 	for p in [abs_save, abs_tmp]:

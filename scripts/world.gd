@@ -96,7 +96,7 @@ var ext_patches: Array = []
 
 # 角色与进出屋状态机
 var mode: String = "outside"
-var player := {"pos": PLAYER_START, "path": [], "walking": false, "facing": 1, "phase": 0.0}
+var player := {"pos": PLAYER_START, "path": [], "walking": false, "facing": 1, "phase": 0.0, "dir": Vector2(1.0, 0.0), "step_dust": 0.0}
 var pending_walk: String = ""
 var entering: bool = false
 var enter_timer: float = 0.0
@@ -479,11 +479,80 @@ func walk_to(pos: Vector2) -> bool:
 	if dest.distance_to(player.pos) < 12.0:
 		return false
 	(player.path as Array).clear()
-	(player.path as Array).append(dest)
+	for wp in _build_walk_path(player.pos, dest):
+		(player.path as Array).append(wp)
 	player.walking = true
 	pending_walk = ""
 	_spawn_particle_at("dust", player.pos)
 	return true
+
+
+func _is_obstacle(p: Vector2) -> bool:
+	## 避开菜畦、鱼池、树干与小屋（留出 10px 身位）
+	for i in sim.plots.size():
+		var it: Dictionary = bed_item(i)
+		if it.is_empty():
+			continue
+		var r := Rect2(float(it.x) - float(it.w) * 0.5 - 8.0, float(it.y) - float(it.h) * 0.5 - 8.0,
+			float(it.w) + 16.0, float(it.h) + 16.0)
+		if r.has_point(p):
+			return true
+	var pc: Vector2 = pond_center()
+	var pr: Vector2 = _pond_radii()
+	var dx: float = (p.x - pc.x) / (pr.x + 8.0)
+	var dy: float = (p.y - pc.y) / (pr.y + 8.0)
+	if dx * dx + dy * dy <= 1.0:
+		return true
+	var tc: Vector2 = tree_center() + Vector2(22.12, 13.75)
+	if absf(p.x - tc.x) < 22.0 and absf(p.y - tc.y) < 62.0:
+		return true
+	if p.x < 880.0 and p.y < 520.0:
+		return true
+	return false
+
+
+func _segment_clear(a: Vector2, b: Vector2) -> bool:
+	var n: int = maxi(6, int(a.distance_to(b) / 24.0))
+	for k in range(1, n):
+		var f: float = float(k) / float(n)
+		if _is_obstacle(a.lerp(b, f)):
+			return false
+	return true
+
+
+func _build_walk_path(from: Vector2, to: Vector2) -> Array:
+	## 优先直线；若被菜畦/鱼池挡住，走石板主路绕行
+	if _segment_clear(from, to):
+		return [to]
+	var candidates: Array = []
+	var hub := Vector2(1150.0, 560.0)
+	var hubs: Array = [Vector2(1150.0, from.y), Vector2(1150.0, to.y), Vector2(from.x, 560.0), Vector2(to.x, 560.0), hub]
+	for h in hubs:
+		if _segment_clear(from, h) and _segment_clear(h, to):
+			candidates.append([h, to])
+	# 两跳绕行
+	for h1 in hubs:
+		for h2 in hubs:
+			if h1.distance_to(h2) < 20.0:
+				continue
+			if _segment_clear(from, h1) and _segment_clear(h1, h2) and _segment_clear(h2, to):
+				candidates.append([h1, h2, to])
+	if candidates.is_empty():
+		return [to]
+	candidates.sort_custom(func(a, b):
+		var la: float = 0.0
+		var prev: Vector2 = from
+		for w in a:
+			la += prev.distance_to(w)
+			prev = w
+		var lb: float = 0.0
+		prev = from
+		for w in b:
+			lb += prev.distance_to(w)
+			prev = w
+		return la < lb
+	)
+	return candidates[0]
 
 
 func _pond_radii() -> Vector2:
@@ -665,14 +734,21 @@ func _update_player(delta: float) -> void:
 			var tgt: Vector2 = path[0]
 			var to: Vector2 = tgt - p
 			var d: float = to.length()
-			var step: float = 190.0 * delta
+			var step: float = 215.0 * delta
 			if d <= step:
 				p = tgt
 				path.pop_front()
 			else:
-				p += to / d * step
-				player.facing = 1 if to.x >= 0.0 else -1
-				player.phase = float(player.phase) + delta * 9.0
+				var dir: Vector2 = to / d
+				p += dir * step
+				player.dir = dir
+				if absf(dir.x) > 0.15:
+					player.facing = 1 if dir.x >= 0.0 else -1
+				player.phase = float(player.phase) + delta * 13.0
+				player.step_dust = float(player.step_dust) - delta
+				if float(player.step_dust) <= 0.0:
+					player.step_dust = 0.18
+					_spawn_particle_at("dust", p + Vector2(rng.randf_range(-6.0, 6.0), 1.0))
 			player.pos = p
 			if path.is_empty():
 				player.walking = false
@@ -792,6 +868,8 @@ func reset_after_restart() -> void:
 	player.facing = 1
 	player.walking = false
 	player.phase = 0.0
+	player.dir = Vector2(1.0, 0.0)
+	player.step_dust = 0.0
 	(player.path as Array).clear()
 	pending_walk = ""
 	entering = false
@@ -1162,6 +1240,15 @@ func _draw() -> void:
 
 func _draw_outside() -> void:
 	var yr: Rect2 = yard_rect()
+	# 自适应宽屏：先铺满整个可见世界区域，杜绝手机两侧黑边
+	var z: float = float(main.zoom) if main != null else 1.0
+	var vis := Rect2(-position / z, get_viewport().get_visible_rect().size / z)
+	var fill := Color("#7fcf3f")
+	match sim.season_name():
+		"Summer": fill = Color("#7ec72c")
+		"Autumn": fill = Color("#d9b120")
+		"Winter": fill = Color("#e7edf5")
+	draw_rect(vis, fill)
 	draw_rect(Rect2(yr.position + Vector2(10.0, 12.0), yr.size), Color(0, 0, 0, 0.30))
 	if int(sim.yard_level) > 1:
 		_draw_yard_extension(yr)
@@ -1639,16 +1726,35 @@ func _draw_critters() -> void:
 func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, phase: float) -> void:
 	if alpha <= 0.0:
 		return
-	# 高质量 AI 像素小人（草帽围裙农夫）贴图，走路时上下起伏 + 前倾，朝向用水平镜像
+	## 贴地奔跑：双脚锚点固定在 pos，用压步压缩代替整体悬浮，并按移动方向转身/缩放
+	var dir: Vector2 = player.dir
 	var h: float = 104.0
 	var w: float = h * float(TEX_FARMER.get_width()) / float(TEX_FARMER.get_height())
-	var bob: float = absf(sin(phase)) * 5.0 if walking else 0.0
-	var lean: float = sin(phase) * 0.05 if walking else 0.0
+	var stride: float = absf(sin(phase)) if walking else 0.0
 	var f: float = 1.0 if facing >= 0 else -1.0
-	var p := pos + Vector2(0.0, -bob)
-	_px_ellipse(pos + Vector2(0.0, 2.0), 22.0, 7.0, Color(0, 0, 0, 0.26 * alpha), 3.0)
-	draw_set_transform(p, lean, Vector2(f, 1.0))
-	draw_texture_rect(TEX_FARMER, Rect2(-w * 0.5, -h, w, h), false, Color(1.0, 1.0, 1.0, alpha))
+	var sx: float = f
+	var sy: float = 1.0
+	var lean: float = 0.0
+	var tint := Color(1.0, 1.0, 1.0, alpha)
+	if walking:
+		# 每一步落地时略微下压，绝不整体抬离地面
+		sy = 1.0 - 0.045 * stride
+		sx *= 1.0 + 0.022 * stride
+		if dir.y < -0.35:
+			# 朝屏幕上方（背向镜头）：缩小并压暗，模拟背面视角
+			sx *= 0.88
+			sy *= 0.90
+			tint = Color(0.84, 0.86, 0.82, alpha)
+		elif dir.y > 0.35:
+			# 朝屏幕下方（正面）：略微放大
+			sx *= 1.04
+			sy *= 1.03
+		lean = -dir.x * 0.035 + sin(phase) * 0.012
+	# 阴影始终贴地，不随步伐浮起
+	var shadow_w: float = 21.0 * (0.9 if dir.y < -0.35 else 1.0)
+	_px_ellipse(pos + Vector2(0.0, 2.0), shadow_w, 6.5, Color(0, 0, 0, 0.30 * alpha), 3.0)
+	draw_set_transform(pos, lean, Vector2(sx, sy))
+	draw_texture_rect(TEX_FARMER, Rect2(-w * 0.5, -h, w, h), false, tint)
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 

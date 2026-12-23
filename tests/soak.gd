@@ -7,6 +7,7 @@ func _init() -> void:
 
 
 func _run() -> void:
+	get_root().size = Vector2i(1920, 1080)
 	var secs := 30.0
 	var start_day := -1.0
 	for a in OS.get_cmdline_user_args():

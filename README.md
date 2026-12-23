@@ -2,11 +2,14 @@
 
 一个会随时间生长、可缩放、可经营的中文像素风花园 Android 游戏（Godot 4.6 / GDScript）。
 
-## 玩法（v6 可移动物件与属性量化版）
+## 玩法（v7 全屏自适应与贴地奔跑版）
 
 - **目标**：经营花园完成每周集市订单；撑满 1 年（84 天）通关；5 颗爱心被漏单扣光则失败。结算弹层可「继续经营」或「新开花园」。
 - **时间**：1 个游戏日 = 真实 60 秒；1 年 = 春 / 夏 / 秋 / 冬 4 季 × 3 周 × 7 天。正式版**不含加速/跳天面板**，结算弹层未确认时时间冻结。
+- **全屏自适应**：视口采用 `canvas_items + expand`，全面屏手机（如 20:9）不再有左右黑边；多出的区域铺同季草地，花园居中，HUD 与缩放控件自动贴边。
 - **画面缩放与平移**：右下角 `＋ / 复位 / －` 按钮；手机双指捏合缩放、单指拖拽平移；桌面滚轮缩放、按住左键拖拽。缩放范围 0.55×~3.2×（缩小可看全扩建后的大院），HUD 固定在屏幕坐标，世界点击自动做坐标转换。
+- **贴地奔跑与绕障**：点空地后农夫沿避开菜畦/鱼池/树的路径跑过去，按移动方向转身与上/下视角缩放，双脚锚定地面、步频压步+脚步尘土，不再悬空飘移。
+- **返回键确认**：已关闭 `quit_on_go_back`；按返回键或 ESC 先自动存档并弹框「要离开花园吗？」，选「继续玩」或「退出游戏」才执行。
 - **庭院升级制度**：6 级庭院（初建小院 9 格 → 南扩小院 12 格 → 宽田庭院 15 格 → 围合大院 18 格 → 庄园庭院 21 格 → 植物庄园 24 格），每级扣金币解锁新一排木框菜畦、外栅栏随之下移、庭院面积真实扩大；升级后镜头自动缩放到能看全整个庭院。新地块与原有 9 块一样支持播种/浇水/收获/入背包。
 - **可移动物件与属性量化**：菜畦、鱼池、樱花树已从底图拆成独立透明精灵，按住拖动即可自由摆放（位置自动存档，所有点击命中/鱼群游动/落果位置都跟随新坐标）；道路、池塘、果树、菜畦均为庭院等级属性，升级自动提升：道路 Lv1→3（土路→碎石→石板）、池塘 Lv1→3（锦鲤 8→10→12 条，池面扩大）、果树 Lv1→3（落果频率与每次掉果数增加）、菜畦 Lv1→3（生长速度每级 +8%）。点「围栏规划 · 大地图入口」可查看当前全部物件属性。
 - **围栏规划入口（未来扩展位）**：商店「围栏规划 · 大地图入口」以及点击外栅栏均可打开说明弹框；存档中 `yard` 字典已预留 `fence.segments / editable / unlock_level`、`bounds`、`owner`、`multiplayer` 字段，供后续接入大地图、多人庭院与自由圈地。
@@ -30,7 +33,7 @@
 ## 目录
 
 ```
-project.godot            Godot 工程配置（1920x1080 横屏，移动端 Vulkan，关闭触摸模拟鼠标）
+project.godot            Godot 工程配置（1920x1080 横屏自适应 expand，移动端 Vulkan，关闭触摸模拟鼠标与返回键直接退出）
 main.tscn                主场景：Main + World + Hud
 scripts/sim.gd           模拟核心：日历/季节/菜畦/背包/订单/升级/存档（与绘制解耦）
 scripts/world.gd         场景与动态层：四季底图、像素作物/精灵、锦鲤、小动物、树摇、风与粒子、屋门与室内
@@ -42,7 +45,7 @@ assets/objects/          从底图拆出的四季可移动物件精灵（菜畦/
 assets/sprites/          农夫、锦鲤、7 种作物与幼苗/生长期 AI 像素精灵图
 assets/audio/            原创 3 分钟田园配乐 + 8 个原创音效（OGG）
 assets/fonts/            内嵌开源 Noto Sans SC（OFL）
-tests/                   无头自动测试：smoke / objects / yard / e2e / persist / input / zoom / soak
+tests/                   无头自动测试：smoke / objects / yard / ui / e2e / persist / input / zoom / soak
 tools/make_audio.py      原创配乐与音效合成脚本
 tools/extract_objects.py 从底图拆出可移动物件并回填草地的零积分处理脚本
 ```
@@ -59,6 +62,7 @@ godot --headless --path . --script res://tests/input.gd
 godot --headless --path . --script res://tests/zoom.gd
 godot --headless --path . --script res://tests/yard.gd
 godot --headless --path . --script res://tests/objects.gd
+godot --headless --path . --script res://tests/ui.gd
 godot --headless --path . --script res://tests/persist.gd -- --save=user://persist_test_save.json
 godot --headless --path . --script res://tests/soak.gd -- --secs=30 --startday=20
 godot --headless --path . --export-debug "Android" build/QuillmeadGarden.apk

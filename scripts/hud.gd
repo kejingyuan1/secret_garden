@@ -50,6 +50,25 @@ func _process(_delta: float) -> void:
 		queue_redraw()
 
 
+func _vp() -> Vector2:
+	return get_viewport().get_visible_rect().size
+
+
+func _zoom_box() -> Rect2:
+	var vp: Vector2 = _vp()
+	return Rect2(vp.x - 340.0, vp.y - 164.0, 300.0, 128.0)
+
+
+func _dialog_box() -> Rect2:
+	var vp: Vector2 = _vp()
+	return Rect2((vp.x - 760.0) * 0.5, (vp.y - 300.0) * 0.5, 760.0, 300.0)
+
+
+func _overlay_box() -> Rect2:
+	var vp: Vector2 = _vp()
+	return Rect2((vp.x - 800.0) * 0.5, (vp.y - 470.0) * 0.5, 800.0, 470.0)
+
+
 func _build_rects() -> void:
 	shop_rects.clear()
 	var sids := ["can", "greenhouse", "yard", "fence"]
@@ -64,12 +83,17 @@ func _build_rects() -> void:
 			"rect": Rect2(PAD_L, 246.0 + float(k) * 56.0, CONTENT_W, 50.0),
 			"idx": k,
 		})
+	_build_zoom_rects()
+
+
+func _build_zoom_rects() -> void:
+	var zb: Rect2 = _zoom_box()
 	zoom_rects.clear()
 	var zids := ["zoom_out", "zoom_reset", "zoom_in"]
 	var zlabels := ["－", "复位", "＋"]
 	for i in 3:
 		zoom_rects.append({
-			"rect": Rect2(1600.0 + float(i) * 90.0, 948.0, 76.0, 62.0),
+			"rect": Rect2(zb.position.x + 20.0 + float(i) * 90.0, zb.position.y + 32.0, 76.0, 62.0),
 			"id": zids[i],
 			"label": zlabels[i],
 		})
@@ -80,8 +104,9 @@ func _ensure_layout() -> void:
 		return
 	if font == null:
 		font = CN_FONT
-	if shop_rects.is_empty() or zoom_rects.is_empty():
+	if shop_rects.is_empty():
 		_build_rects()
+	_build_zoom_rects()
 	if crop_rects.size() != (sim.CROPS as Array).size():
 		crop_rects.clear()
 		for i in (sim.CROPS as Array).size():
@@ -154,13 +179,14 @@ func show_dialog(title: String, body: String, buttons: Array) -> void:
 	var bw: float = 240.0
 	var gap: float = 32.0
 	var total: float = float(n) * bw + float(max(0, n - 1)) * gap
-	var x0: float = DLG_BOX.position.x + (DLG_BOX.size.x - total) * 0.5
+	var dbox: Rect2 = _dialog_box()
+	var x0: float = dbox.position.x + (dbox.size.x - total) * 0.5
 	for i in n:
 		var b: Dictionary = buttons[i]
 		out.append({
 			"id": String(b.id),
 			"label": String(b.label),
-			"rect": Rect2(x0 + float(i) * (bw + gap), DLG_BOX.position.y + 196.0, bw, 62.0),
+			"rect": Rect2(x0 + float(i) * (bw + gap), dbox.position.y + 196.0, bw, 62.0),
 		})
 	dialog = {"title": title, "body": body, "buttons": out}
 
@@ -182,7 +208,8 @@ func _overlay_buttons() -> Array:
 	var out: Array = []
 	if sim == null or sim.result == "" or sim.result_ack:
 		return out
-	var cx: float = OV_BOX.position.x + OV_BOX.size.x * 0.5
+	var obox: Rect2 = _overlay_box()
+	var cx: float = obox.position.x + obox.size.x * 0.5
 	if sim.result == "won":
 		out.append({"rect": Rect2(cx - 240.0, OV_BTN_Y, 224.0, 56.0), "id": "continue", "label": "继续经营"})
 		out.append({"rect": Rect2(cx + 16.0, OV_BTN_Y, 224.0, 56.0), "id": "restart", "label": "新开花园"})
@@ -417,10 +444,11 @@ func _draw_journal() -> void:
 
 
 func _draw_zoom_box() -> void:
-	draw_rect(ZOOM_BOX, Color(0.06, 0.09, 0.07, 0.86))
-	draw_rect(ZOOM_BOX, Color("#3c5544"), false, 2.0)
+	var zb: Rect2 = _zoom_box()
+	draw_rect(zb, Color(0.06, 0.09, 0.07, 0.86))
+	draw_rect(zb, Color("#3c5544"), false, 2.0)
 	var z: float = 1.0 if main == null else float(main.zoom)
-	_text(1600.0, 938.0, "画面缩放 · ×%.1f" % z, 15, Color("#c8dcc8"))
+	_text(zb.position.x + 20.0, zb.position.y + 22.0, "画面缩放 · ×%.1f" % z, 15, Color("#c8dcc8"))
 	for b in zoom_rects:
 		var r: Rect2 = b.rect
 		draw_rect(r, Color("#264331"))
@@ -431,44 +459,48 @@ func _draw_zoom_box() -> void:
 func _draw_dialog() -> void:
 	if dialog.is_empty():
 		return
-	draw_rect(Rect2(0.0, 0.0, 1920.0, 1080.0), Color(0.02, 0.03, 0.025, 0.52))
-	draw_rect(Rect2(DLG_BOX.position + Vector2(8.0, 10.0), DLG_BOX.size), Color(0, 0, 0, 0.35))
-	draw_rect(DLG_BOX, Color("#14241b"))
-	draw_rect(DLG_BOX, Color("#c9a24a"), false, 4.0)
-	_centered_in(DLG_BOX, String(dialog.title), 34, DLG_BOX.position.y + 82.0, Color("#ffe08a"))
-	_centered_in(DLG_BOX, String(dialog.body), 20, DLG_BOX.position.y + 136.0, Color("#d6e4d2"))
+	var vp: Vector2 = _vp()
+	var dbox: Rect2 = _dialog_box()
+	draw_rect(Rect2(0.0, 0.0, vp.x, vp.y), Color(0.02, 0.03, 0.025, 0.52))
+	draw_rect(Rect2(dbox.position + Vector2(8.0, 10.0), dbox.size), Color(0, 0, 0, 0.35))
+	draw_rect(dbox, Color("#14241b"))
+	draw_rect(dbox, Color("#c9a24a"), false, 4.0)
+	_centered_in(dbox, String(dialog.title), 34, dbox.position.y + 82.0, Color("#ffe08a"))
+	_centered_in(dbox, String(dialog.body), 20, dbox.position.y + 136.0, Color("#d6e4d2"))
 	for b in (dialog.buttons as Array):
 		var r: Rect2 = b.rect
-		draw_rect(r, Color("#3f804d") if String(b.id) == "enter" or String(b.id) == "yes" else Color("#243c2c"))
-		draw_rect(r, Color("#6fa97c") if String(b.id) == "enter" or String(b.id) == "yes" else Color("#4f6e58"), false, 2.0)
+		draw_rect(r, Color("#3f804d") if String(b.id) == "enter" or String(b.id) == "yes" or String(b.id) == "stay" else Color("#243c2c"))
+		draw_rect(r, Color("#6fa97c") if String(b.id) == "enter" or String(b.id) == "yes" or String(b.id) == "stay" else Color("#4f6e58"), false, 2.0)
 		_center_text(r, String(b.label), 22, Color("#ffffff"))
 
 
 func _draw_overlay() -> void:
 	if sim.result == "" or sim.result_ack:
 		return
+	var vp: Vector2 = _vp()
+	var obox: Rect2 = _overlay_box()
 	var win: bool = sim.result == "won"
-	draw_rect(Rect2(0.0, 0.0, 1920.0, 1080.0), Color(0.02, 0.03, 0.025, 0.62))
-	draw_rect(Rect2(OV_BOX.position + Vector2(8.0, 10.0), OV_BOX.size), Color(0, 0, 0, 0.35))
-	draw_rect(OV_BOX, Color("#122119"))
-	draw_rect(OV_BOX, Color("#c9a24a") if win else Color("#7c4a42"), false, 4.0)
+	draw_rect(Rect2(0.0, 0.0, vp.x, vp.y), Color(0.02, 0.03, 0.025, 0.62))
+	draw_rect(Rect2(obox.position + Vector2(8.0, 10.0), obox.size), Color(0, 0, 0, 0.35))
+	draw_rect(obox, Color("#122119"))
+	draw_rect(obox, Color("#c9a24a") if win else Color("#7c4a42"), false, 4.0)
 	var title := "丰收的一年！" if win else "花园荒废了"
 	var sub := "村民们为你的收成欢呼。" if win else "错过了太多订单，集市不再等你了。"
-	_centered_in(OV_BOX, title, 42, OV_BOX.position.y + 92.0, Color("#ffe08a") if win else Color("#f0a090"))
-	_centered_in(OV_BOX, sub, 20, OV_BOX.position.y + 136.0, Color("#c8d8cc"))
+	_centered_in(obox, title, 42, obox.position.y + 92.0, Color("#ffe08a") if win else Color("#f0a090"))
+	_centered_in(obox, sub, 20, obox.position.y + 136.0, Color("#c8d8cc"))
 	var lines := [
 		"第 %d 年 · 第 %d 周 · %s季" % [sim.year(), sim.week_number(), String(SEASON_CN[sim.season_name()])],
 		"完成订单：%d" % sim.orders_done,
 		"最终得分：%d  ·  金币：%d" % [sim.score, sim.coins],
 	]
-	var yy := OV_BOX.position.y + 196.0
+	var yy := obox.position.y + 196.0
 	for ln in lines:
-		_centered_in(OV_BOX, String(ln), 22, yy, Color("#e9f4dc"))
+		_centered_in(obox, String(ln), 22, yy, Color("#e9f4dc"))
 		yy += 38.0
 	var tip := "可以继续经营，也可以重新开园。"
 	if not win:
 		tip = "剩余爱心：%d/%d。记得在周末前交付订单。" % [sim.hearts, sim.START_HEARTS]
-	_centered_in(OV_BOX, tip, 17, yy + 22.0, Color("#8aa892"))
+	_centered_in(obox, tip, 17, yy + 22.0, Color("#8aa892"))
 	for b in _overlay_buttons():
 		var r: Rect2 = b.rect
 		var primary := String(b.id) == "continue"
