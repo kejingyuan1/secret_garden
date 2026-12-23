@@ -22,6 +22,9 @@ var pointer_start := Vector2.ZERO
 var pointer_moved: bool = false
 var touches: Dictionary = {}
 var pinch_dist: float = 0.0
+var drag_candidate: String = ""
+var drag_id: String = ""
+var drag_last_local := Vector2.ZERO
 
 # 截图自检模式（命令行 -- --shot=<mode> --shot-out=<png>）：不读写玩家存档
 var shot_mode: String = ""
@@ -172,16 +175,19 @@ func _unhandled_input(event: InputEvent) -> void:
 				pointer_down = true
 				pointer_start = mb.position
 				pointer_moved = false
+				drag_last_local = world.to_local(mb.position)
+				drag_candidate = world.item_at(drag_last_local) if hud.dialog.is_empty() and sim.result == "" else ""
 			else:
 				pointer_down = false
-				if not pointer_moved:
-					_handle_tap(mb.position)
+				_end_drag(mb.position)
 		return
 	if event is InputEventMouseMotion and pointer_down:
 		var mm: InputEventMouseMotion = event
-		if absf(zoom - 1.0) > 0.01 and (mm.position - pointer_start).length() > 10.0:
+		if (mm.position - pointer_start).length() > 10.0:
 			pointer_moved = true
-		if pointer_moved:
+		if _try_drag_to(mm.position):
+			return
+		if pointer_moved and absf(zoom - 1.0) > 0.01:
 			world.position += mm.relative
 			_clamp_camera()
 		return
@@ -193,8 +199,11 @@ func _unhandled_input(event: InputEvent) -> void:
 				pointer_down = true
 				pointer_start = st.position
 				pointer_moved = false
+				drag_last_local = world.to_local(st.position)
+				drag_candidate = world.item_at(drag_last_local) if hud.dialog.is_empty() and sim.result == "" else ""
 			elif touches.size() == 2:
 				pointer_moved = true
+				drag_candidate = ""
 				pinch_dist = _touch_dist()
 		else:
 			touches.erase(st.index)
@@ -202,8 +211,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				pinch_dist = 0.0
 			if touches.is_empty():
 				pointer_down = false
-				if not pointer_moved:
-					_handle_tap(st.position)
+				_end_drag(st.position)
 		return
 	if event is InputEventScreenDrag:
 		var sd: InputEventScreenDrag = event
@@ -214,12 +222,44 @@ func _unhandled_input(event: InputEvent) -> void:
 				_zoom_at(zoom * nd / pinch_dist, _touch_mid())
 			pinch_dist = nd
 			pointer_moved = true
-		elif pointer_down and absf(zoom - 1.0) > 0.01:
-			if (sd.position - pointer_start).length() > 12.0:
+		else:
+			if pointer_down and (sd.position - pointer_start).length() > 12.0:
 				pointer_moved = true
-			if pointer_moved:
+			if _try_drag_to(sd.position):
+				return
+			if pointer_moved and absf(zoom - 1.0) > 0.01:
 				world.position += sd.relative
 				_clamp_camera()
+
+
+func _try_drag_to(screen_pos: Vector2) -> bool:
+	## 物件拖拽：按住菜畦/鱼池/树木拖动，重载其世界坐标
+	if drag_candidate == "" or not pointer_moved:
+		return false
+	if drag_id == "":
+		drag_id = drag_candidate
+	var cur_local: Vector2 = world.to_local(screen_pos)
+	var delta: Vector2 = cur_local - drag_last_local
+	drag_last_local = cur_local
+	if delta.length() > 0.1:
+		world.drag_item(drag_id, delta)
+	return true
+
+
+func _end_drag(screen_pos: Vector2) -> void:
+	if drag_id != "":
+		var it: Dictionary = sim.find_item(drag_id)
+		if not it.is_empty():
+			world.spawn_float_text(Vector2(it.x, it.y - float(it.h) * 0.5), "已摆放", Color("#c8e8c0"))
+		sim.dirty_save = true
+		sim.save_game()
+		save_timer = 0.0
+		drag_id = ""
+		drag_candidate = ""
+		return
+	drag_candidate = ""
+	if not pointer_moved:
+		_handle_tap(screen_pos)
 
 
 func _handle_tap(pos: Vector2) -> void:
@@ -442,7 +482,9 @@ func _on_click(pos: Vector2) -> void:
 
 func _show_fence_dialog() -> void:
 	var info: Dictionary = world.fence_plan_info()
-	var body: String = "当前为%s，庭院边界随等级外扩。自由围栏、多人庭院与大地图迁徙已预留围栏段与归属数据，将在后续版本开放。" % String(info.get("style", "木篱笆"))
+	var body: String = "庭院 Lv.%d · %s，已开垦 %d/%d 格。\n" % [sim.yard_level, String(info.get("style", "木篱笆")), sim.plots.size(), sim.MAX_PLOTS]
+	body += "物件属性：道路 Lv.%d · 池塘 Lv.%d · 果树 Lv.%d · 菜畦 Lv.%d。\n" % [sim.attr_level("road"), sim.attr_level("pond"), sim.attr_level("tree"), sim.attr_level("bed")]
+	body += "按住菜畦、鱼池、树木可拖动摆放；升级庭院自动提升上述等级。\n自由围栏、多人庭院与大地图迁徙已预留围栏段与归属数据，将在后续版本开放。"
 	hud.show_dialog("围栏规划 · 大地图入口", body, [{"id": "close", "label": "知道了"}])
 
 
@@ -467,6 +509,8 @@ func _notification(what: int) -> void:
 		hover_plot = -1
 		touches.clear()
 		pointer_down = false
+		drag_id = ""
+		drag_candidate = ""
 
 
 # ------------------------------------------------------------------ 截图自检

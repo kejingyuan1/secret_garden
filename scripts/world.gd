@@ -2,10 +2,28 @@ extends Node2D
 ## 花园世界：四季像素场景（AI 精致底图）+ 动态层（作物/锦鲤/落果/风与粒子/雨）
 ## + 屋门开门进出与室内场景切换。全部坐标为 1920x1080 逻辑像素。
 
-const TEX_SPRING := preload("res://assets/art/garden_spring.png")
-const TEX_SUMMER := preload("res://assets/art/garden_summer.png")
-const TEX_AUTUMN := preload("res://assets/art/garden_autumn.png")
-const TEX_WINTER := preload("res://assets/art/garden_winter.png")
+const BASE_SPRING := preload("res://assets/art/base_spring.jpg")
+const BASE_SUMMER := preload("res://assets/art/base_summer.jpg")
+const BASE_AUTUMN := preload("res://assets/art/base_autumn.jpg")
+const BASE_WINTER := preload("res://assets/art/base_winter.jpg")
+const BED_TEX := [
+	preload("res://assets/objects/spring_bed.png"),
+	preload("res://assets/objects/summer_bed.png"),
+	preload("res://assets/objects/autumn_bed.png"),
+	preload("res://assets/objects/winter_bed.png"),
+]
+const POND_TEX := [
+	preload("res://assets/objects/spring_pond.png"),
+	preload("res://assets/objects/summer_pond.png"),
+	preload("res://assets/objects/autumn_pond.png"),
+	preload("res://assets/objects/winter_pond.png"),
+]
+const TREE_TEX := [
+	preload("res://assets/objects/spring_tree.png"),
+	preload("res://assets/objects/summer_tree.png"),
+	preload("res://assets/objects/autumn_tree.png"),
+	preload("res://assets/objects/winter_tree.png"),
+]
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
 const TEX_FARMER := preload("res://assets/sprites/farmer.png")
 const TEX_KOI := preload("res://assets/sprites/koi.png")
@@ -195,7 +213,10 @@ func _seed_fish() -> void:
 		Color("#f6f1e6"), Color("#f2703c"), Color("#e8452c"), Color("#f5b53a"),
 		Color("#f6f1e6"), Color("#3a3a3a"), Color("#ff8a5c"), Color("#f7d9c4"),
 	]
-	for i in 8:
+	var count: int = 8
+	if sim != null:
+		count = 8 + 2 * (sim.attr_level("pond") - 1)
+	for i in count:
 		fish.append({
 			"pos": _random_pond_point(),
 			"vel": Vector2.ZERO,
@@ -280,14 +301,16 @@ func _update_fish(delta: float) -> void:
 			var desired: Vector2 = to_t / dist * base_spd
 			f.vel = (f.vel as Vector2).lerp(desired, clampf(delta * 2.2, 0.0, 1.0))
 		pos += (f.vel as Vector2) * delta
-		var ex: float = (pos.x - POND_CX) / (POND_RX - 26.0)
-		var ey: float = (pos.y - POND_CY) / (POND_RY - 26.0)
+		var c: Vector2 = pond_center()
+		var r: Vector2 = _pond_radii()
+		var ex: float = (pos.x - c.x) / maxf(10.0, r.x - 26.0)
+		var ey: float = (pos.y - c.y) / maxf(10.0, r.y - 26.0)
 		if ex * ex + ey * ey > 1.0:
 			f.target = _random_pond_point()
 			f.vel = -(f.vel as Vector2) * 0.5
 			pos = Vector2(
-				POND_CX + ex * (POND_RX - 26.0) * 0.92,
-				POND_CY + ey * (POND_RY - 26.0) * 0.92
+				c.x + ex * (r.x - 26.0) * 0.92,
+				c.y + ey * (r.y - 26.0) * 0.92
 			)
 		f.pos = pos
 		var v: Vector2 = f.vel
@@ -393,13 +416,15 @@ func scare_animal(pos: Vector2) -> String:
 
 
 func _clamp_pond(p: Vector2) -> Vector2:
-	var ex: float = (p.x - POND_CX) / (POND_RX - 24.0)
-	var ey: float = (p.y - POND_CY) / (POND_RY - 24.0)
+	var c: Vector2 = pond_center()
+	var r: Vector2 = _pond_radii()
+	var ex: float = (p.x - c.x) / maxf(10.0, r.x - 24.0)
+	var ey: float = (p.y - c.y) / maxf(10.0, r.y - 24.0)
 	var l: float = sqrt(ex * ex + ey * ey)
 	if l > 1.0:
 		ex /= l
 		ey /= l
-	return Vector2(POND_CX + ex * (POND_RX - 24.0), POND_CY + ey * (POND_RY - 24.0))
+	return Vector2(c.x + ex * (r.x - 24.0), c.y + ey * (r.y - 24.0))
 
 
 # ------------------------------------------------------------------ 环境可交互物件
@@ -461,10 +486,18 @@ func walk_to(pos: Vector2) -> bool:
 	return true
 
 
+func _pond_radii() -> Vector2:
+	var it: Dictionary = pond_item()
+	var k: float = 1.0 + 0.10 * float((sim.attr_level("pond") if sim != null else 1) - 1)
+	return Vector2(float(it.get("w", POND_RX * 2.0)) * 0.5, float(it.get("h", POND_RY * 2.0)) * 0.5) * k
+
+
 func _random_pond_point() -> Vector2:
 	var a: float = rng.randf() * TAU
 	var rad: float = sqrt(rng.randf()) * 0.64
-	return Vector2(POND_CX + cos(a) * POND_RX * rad, POND_CY + sin(a) * POND_RY * rad)
+	var c: Vector2 = pond_center()
+	var r: Vector2 = _pond_radii()
+	return Vector2(c.x + cos(a) * r.x * rad, c.y + sin(a) * r.y * rad)
 
 
 func _pick_fish_target() -> Vector2:
@@ -478,20 +511,12 @@ func _pick_fish_target() -> Vector2:
 func _update_fruits(delta: float) -> void:
 	fruit_timer -= delta
 	if fruit_timer <= 0.0:
-		fruit_timer = rng.randf_range(11.0, 20.0)
+		fruit_timer = rng.randf_range(11.0, 20.0) / float(max(1, sim.attr_level("tree")))
 		var season: String = _dominant_season()
 		if season == "Summer" or season == "Autumn":
 			if fruits.size() >= 4:
 				fruits.pop_front()
-			fruits.append({
-				"pos": Vector2(rng.randf_range(CANOPY_CX - CANOPY_RX * 0.62, CANOPY_CX + CANOPY_RX * 0.62), rng.randf_range(222.0, 288.0)),
-				"vy": rng.randf_range(0.0, 40.0),
-				"landed": false,
-				"land_y": rng.randf_range(378.0, 445.0),
-				"t": 32.0,
-				"col": Color("#e0483a") if season == "Summer" else Color("#e8a03a"),
-				"r": 12.0,
-			})
+			_spawn_one_fruit(season)
 	var keep: Array = []
 	for fr in fruits:
 		if not bool(fr.landed):
@@ -546,8 +571,13 @@ func inside_door_hit(pos: Vector2) -> bool:
 func tree_hit(pos: Vector2) -> bool:
 	if mode != "outside":
 		return false
-	var dx: float = (pos.x - CANOPY_CX) / CANOPY_RX
-	var dy: float = (pos.y - CANOPY_CY) / (CANOPY_RY + 16.0)
+	var it: Dictionary = tree_item()
+	var c: Vector2 = tree_center()
+	var k: float = 1.0 + 0.08 * float(sim.attr_level("tree") - 1)
+	var rx: float = float(it.get("w", CANOPY_RX * 2.0)) * 0.5 * k
+	var ry: float = float(it.get("h", CANOPY_RY * 2.0)) * 0.62 * k
+	var dx: float = (pos.x - c.x) / rx
+	var dy: float = (pos.y - (c.y - ry * 0.22)) / ry
 	return dx * dx + dy * dy <= 1.0
 
 
@@ -560,24 +590,36 @@ func shake_tree() -> String:
 		burst_kind = "snow"
 	elif season != "Spring":
 		burst_kind = "leaf"
-	for k in 34:
-		_spawn_particle_at(burst_kind, Vector2(CANOPY_CX + rng.randf_range(-CANOPY_RX * 0.9, CANOPY_RX * 0.9), CANOPY_CY + rng.randf_range(-CANOPY_RY * 0.7, CANOPY_RY * 0.6)))
+	var c: Vector2 = tree_center()
+	var it: Dictionary = tree_item()
+	var k: float = 1.0 + 0.08 * float(sim.attr_level("tree") - 1)
+	var rx: float = float(it.get("w", 318.0)) * 0.45 * k
+	var ry: float = float(it.get("h", 290.6)) * 0.35 * k
+	for n in 34:
+		_spawn_particle_at(burst_kind, Vector2(c.x + rng.randf_range(-rx, rx), c.y - ry * 0.3 + rng.randf_range(-ry, ry)))
 	if season == "Summer" or season == "Autumn":
-		_spawn_one_fruit(season)
-		return "摇了摇树，掉下一颗果子！"
+		var drops: int = sim.attr_level("tree")
+		for n in drops:
+			_spawn_one_fruit(season)
+		return "摇了摇树，掉下 %d 颗果子！" % drops
 	if season == "Winter":
 		return "光秃的树枝上落下雪花。"
 	return "花瓣随风飘落。"
 
 
 func _spawn_one_fruit(season: String) -> void:
+	var c: Vector2 = tree_center()
+	var it: Dictionary = tree_item()
+	var k: float = 1.0 + 0.08 * float(sim.attr_level("tree") - 1)
+	var rx: float = float(it.get("w", 318.0)) * 0.32 * k
+	var ry: float = float(it.get("h", 290.6)) * 0.38 * k
 	if fruits.size() >= 6:
 		fruits.pop_front()
 	fruits.append({
-		"pos": Vector2(rng.randf_range(CANOPY_CX - CANOPY_RX * 0.62, CANOPY_CX + CANOPY_RX * 0.62), rng.randf_range(222.0, 288.0)),
+		"pos": Vector2(c.x + rng.randf_range(-rx, rx), c.y - ry + rng.randf_range(-30.0, 30.0)),
 		"vy": rng.randf_range(0.0, 40.0),
 		"landed": false,
-		"land_y": rng.randf_range(378.0, 445.0),
+		"land_y": c.y + ry + rng.randf_range(60.0, 120.0),
 		"t": 32.0,
 		"col": Color("#e0483a") if season == "Summer" else Color("#e8a03a"),
 		"r": 12.0,
@@ -779,13 +821,33 @@ func yard_rect() -> Rect2:
 	return Rect2(GARDEN.position.x, GARDEN.position.y, GARDEN.size.x, GARDEN.size.y + extra_y)
 
 
+func bed_item(i: int) -> Dictionary:
+	return sim.find_item("bed_%d" % i) if sim != null else {}
+
+
+func pond_item() -> Dictionary:
+	return sim.find_item("pond") if sim != null else {}
+
+
+func tree_item() -> Dictionary:
+	return sim.find_item("tree") if sim != null else {}
+
+
+func pond_center() -> Vector2:
+	var it: Dictionary = pond_item()
+	return Vector2(it.x, it.y) if not it.is_empty() else Vector2(POND_CX, POND_CY)
+
+
+func tree_center() -> Vector2:
+	var it: Dictionary = tree_item()
+	return Vector2(it.x, it.y) if not it.is_empty() else Vector2(CANOPY_CX, CANOPY_CY)
+
+
 func _plot_center(i: int) -> Vector2:
-	var col: int = i % 3
-	var row: int = i / 3
-	if row < BED_ROWS.size():
-		return Vector2(float(BED_COLS[col]), float(BED_ROWS[row]))
-	# 扩展区菜畦：从原庭院下沿之外开始，每排 145 像素
-	return Vector2(float(BED_COLS[col]), 1118.0 + float(row - BED_ROWS.size()) * 145.0)
+	var it: Dictionary = bed_item(i)
+	if not it.is_empty():
+		return Vector2(float(it.x), float(it.y))
+	return sim.default_plot_pos(i) if sim != null else Vector2(float(BED_COLS[i % 3]), float(BED_ROWS[i / 3]))
 
 
 func _plot_rect(i: int) -> Rect2:
@@ -831,17 +893,25 @@ func fence_plan_info() -> Dictionary:
 func pond_contains(pos: Vector2) -> bool:
 	if mode != "outside":
 		return false
-	var dx: float = (pos.x - POND_CX) / (POND_RX + 8.0)
-	var dy: float = (pos.y - POND_CY) / (POND_RY + 8.0)
+	var it: Dictionary = pond_item()
+	var c: Vector2 = pond_center()
+	var rx: float = float(it.get("w", POND_RX * 2.0)) * 0.5 * (1.0 + 0.10 * float(sim.attr_level("pond") - 1))
+	var ry: float = float(it.get("h", POND_RY * 2.0)) * 0.5 * (1.0 + 0.10 * float(sim.attr_level("pond") - 1))
+	var dx: float = (pos.x - c.x) / (rx + 4.0)
+	var dy: float = (pos.y - c.y) / (ry + 4.0)
 	return dx * dx + dy * dy <= 1.0
 
 
 func feed_at(pos: Vector2) -> bool:
 	if not pond_contains(pos) or snow_amount() > 0.45:
 		return false
+	var it: Dictionary = pond_item()
+	var c: Vector2 = pond_center()
+	var rx: float = float(it.get("w", POND_RX * 2.0)) * 0.5
+	var ry: float = float(it.get("h", POND_RY * 2.0)) * 0.5
 	feed_pos = Vector2(
-		clampf(pos.x, POND_CX - POND_RX * 0.62, POND_CX + POND_RX * 0.62),
-		clampf(pos.y, POND_CY - POND_RY * 0.62, POND_CY + POND_RY * 0.62)
+		clampf(pos.x, c.x - rx * 0.62, c.x + rx * 0.62),
+		clampf(pos.y, c.y - ry * 0.62, c.y + ry * 0.62)
 	)
 	feed_timer = 3.5
 	for f in fish:
@@ -928,14 +998,16 @@ func _spawn_particle(kind: String) -> void:
 	}
 	match kind:
 		"petal":
-			p.pos = Vector2(CANOPY_CX + rng.randf_range(-CANOPY_RX * 0.9, CANOPY_RX * 0.9), CANOPY_CY + rng.randf_range(-CANOPY_RY * 0.75, CANOPY_RY * 0.6))
+			var tc: Vector2 = tree_center()
+			p.pos = Vector2(tc.x + rng.randf_range(-CANOPY_RX * 0.9, CANOPY_RX * 0.9), tc.y + rng.randf_range(-CANOPY_RY * 0.75, CANOPY_RY * 0.6))
 			p.vel = Vector2(rng.randf_range(-22.0, 6.0), rng.randf_range(22.0, 46.0))
 			p.col = [Color("#f9bfd6"), Color("#ffd6e6"), Color("#f5a8c6")][rng.randi() % 3]
 			p.life = 16.0
 		"leaf":
 			p.pos = Vector2(rng.randf_range(GARDEN.position.x + 40.0, GARDEN.end.x - 40.0), GARDEN.position.y + rng.randf_range(-10.0, 50.0))
 			if rng.randf() < 0.5:
-				p.pos = Vector2(CANOPY_CX + rng.randf_range(-CANOPY_RX * 0.85, CANOPY_RX * 0.85), CANOPY_CY + rng.randf_range(-CANOPY_RY * 0.6, CANOPY_RY * 0.6))
+				var tc2: Vector2 = tree_center()
+				p.pos = Vector2(tc2.x + rng.randf_range(-CANOPY_RX * 0.85, CANOPY_RX * 0.85), tc2.y + rng.randf_range(-CANOPY_RY * 0.6, CANOPY_RY * 0.6))
 			p.vel = Vector2(rng.randf_range(-16.0, 16.0), rng.randf_range(30.0, 56.0))
 			p.col = [Color("#e8933a"), Color("#d9a63a"), Color("#c8642c"), Color("#e8b24a")][rng.randi() % 4]
 			p.life = 18.0
@@ -1206,30 +1278,114 @@ func _draw_garden_bg() -> void:
 	var cur: int = sim.season_index()
 	var prev: int = (cur + 3) % 4
 	var k: float = sim.in_transition()
-	var texs: Array = [TEX_SPRING, TEX_SUMMER, TEX_AUTUMN, TEX_WINTER]
-	var tex: Texture2D = texs[cur]
+	var bases: Array = [BASE_SPRING, BASE_SUMMER, BASE_AUTUMN, BASE_WINTER]
 	if k < 1.0:
-		draw_texture_rect(texs[prev], GARDEN, false)
-		draw_texture_rect(tex, GARDEN, false, Color(1.0, 1.0, 1.0, k))
+		draw_texture_rect(bases[prev], GARDEN, false)
+		draw_texture_rect(bases[cur], GARDEN, false, Color(1.0, 1.0, 1.0, k))
 	else:
-		draw_texture_rect(tex, GARDEN, false)
-	if tree_shake > 0.01:
-		## 摇树：把树冠区域从底图抠出并水平摆动叠画，形成可见的树冠晃动
-		var dx: float = sin(tree_shake * 48.0) * 13.0 * tree_shake
-		var rw: float = CANOPY_RX + 46.0
-		var rh: float = CANOPY_RY + 52.0
-		var wx: float = CANOPY_CX - rw
-		var wy: float = CANOPY_CY - rh
-		var tw: float = float(tex.get_width())
-		var th: float = float(tex.get_height())
-		var src := Rect2(
-			(wx - GARDEN.position.x) / GARDEN.size.x * tw,
-			(wy - GARDEN.position.y) / GARDEN.size.y * th,
-			rw * 2.0 / GARDEN.size.x * tw,
-			rh * 2.0 / GARDEN.size.y * th
-		)
-		var dst := Rect2(wx + dx, wy, rw * 2.0, rh * 2.0)
-		draw_texture_rect_region(tex, dst, src, Color(1.0, 1.0, 1.0, clampf(tree_shake * 1.25, 0.0, 0.92)))
+		draw_texture_rect(bases[cur], GARDEN, false)
+	_draw_road_overlay()
+	_draw_objects(prev, cur, k)
+
+
+func _draw_road_overlay() -> void:
+	## 道路等级：Lv2 碎石点缀，Lv3 石板铺装
+	var lv: int = sim.attr_level("road")
+	if lv < 2:
+		return
+	var paths: Array = [
+		Rect2(1108.0, 232.0, 92.0, 800.0),
+		Rect2(620.0, 578.0, 490.0, 64.0),
+		Rect2(1108.0, 1006.0, 92.0, maxf(0.0, yard_rect().end.y - 1006.0)),
+	]
+	for r in paths:
+		if r.size.x <= 0.0 or r.size.y <= 0.0:
+			continue
+		if lv >= 3:
+			draw_rect(r, Color("#d9b06a"))
+			draw_rect(r, Color("#9d7a4a"), false, 2.0)
+			for sy in range(int(r.position.y) + 6, int(r.end.y) - 12, 28):
+				for sx in range(int(r.position.x) + 6, int(r.end.x) - 24, 30):
+					draw_rect(Rect2(float(sx), float(sy), 24.0, 22.0), Color("#e8c88c"))
+					draw_rect(Rect2(float(sx), float(sy), 24.0, 22.0), Color("#a58250"), false, 1.0)
+		else:
+			for n in 26:
+				var px: float = r.position.x + rng_determinant(n) * r.size.x
+				var py: float = r.position.y + rng_determinant(n + 37) * r.size.y
+				draw_rect(Rect2(px, py, 5.0, 4.0), Color("#c9a064"))
+
+
+func rng_determinant(n: int) -> float:
+	return float((n * 37 + 11) % 100) / 100.0
+
+
+func _draw_objects(prev: int, cur: int, k: float) -> void:
+	## 按 yard.items 数据绘制可移动物件（菜畦/鱼池/树），位置改变时全部跟随
+	var items: Array = sim.yard.get("items", [])
+	if items.is_empty():
+		return
+	var tree_off := Vector2(22.12, 13.75)
+	var shake_dx: float = sin(tree_shake * 48.0) * 13.0 * tree_shake if tree_shake > 0.01 else 0.0
+	var passes: Array = []
+	if k < 1.0:
+		passes.append([prev, 1.0 - k])
+	passes.append([cur, k])
+	for p in passes:
+		var idx: int = int(p[0])
+		var alpha: float = float(p[1])
+		if alpha <= 0.01:
+			continue
+		var col := Color(1.0, 1.0, 1.0, alpha)
+		for it in items:
+			var kind: String = String(it.kind)
+			var tex: Texture2D
+			var sc: float = 1.0
+			var off := Vector2.ZERO
+			match kind:
+				"bed":
+					tex = BED_TEX[idx]
+					sc = 1.0 + 0.04 * float(sim.attr_level("bed") - 1)
+				"pond":
+					tex = POND_TEX[idx]
+					sc = 1.0 + 0.10 * float(sim.attr_level("pond") - 1)
+				"tree":
+					tex = TREE_TEX[idx]
+					sc = 1.0 + 0.08 * float(sim.attr_level("tree") - 1)
+					off = tree_off * sc + Vector2(shake_dx, 0.0)
+				_:
+					continue
+			var w: float = float(it.w) * sc
+			var h: float = float(it.h) * sc
+			var c: Vector2 = Vector2(float(it.x), float(it.y)) + off
+			draw_texture_rect(tex, Rect2(c.x - w * 0.5, c.y - h * 0.5, w, h), false, col)
+
+
+func item_at(pos: Vector2) -> String:
+	## 命中可拖动物件（树 > 鱼池 > 菜畦）
+	if mode != "outside" or sim == null:
+		return ""
+	var items: Array = sim.yard.get("items", [])
+	for i in range(items.size() - 1, -1, -1):
+		var it: Dictionary = items[i]
+		var kind: String = String(it.kind)
+		var dx: float = (pos.x - float(it.x)) / (float(it.w) * 0.5)
+		var dy: float = (pos.y - float(it.y)) / (float(it.h) * 0.5)
+		if kind == "tree":
+			dx = (pos.x - float(it.x) - 22.12) / (float(it.w) * 0.46)
+			dy = (pos.y - float(it.y) - 13.75 + float(it.h) * 0.1) / (float(it.h) * 0.42)
+		elif kind == "pond":
+			dx /= 0.94
+			dy /= 0.94
+		if dx * dx + dy * dy <= 1.0:
+			return String(it.id)
+	return ""
+
+
+func drag_item(id: String, delta_world: Vector2) -> bool:
+	var it: Dictionary = sim.find_item(id)
+	if it.is_empty():
+		return false
+	return sim.move_item(id, float(it.x) + delta_world.x, float(it.y) + delta_world.y)
 
 
 func _draw_inside() -> void:
@@ -1315,8 +1471,6 @@ func _draw_plots() -> void:
 		var p: Dictionary = sim.plots[i]
 		var c: Vector2 = _plot_center(i)
 		var soil := Rect2(c.x - BED_HALF_W, c.y - BED_HALF_H, BED_HALF_W * 2.0, BED_HALF_H * 2.0)
-		if i >= 9:
-			_draw_bed_frame(soil)
 		var wnd: float = wind()
 		var sway: float = wnd * (3.5 + 1.5 * sin(t * 1.9 + float(i) * 1.7))
 		var base := Vector2(c.x, c.y + 14.0)

@@ -14,7 +14,7 @@ const RIPE_KEEP_DAYS := 6.0      # 成熟后 6 天不收会枯萎
 const MAX_LOG := 6
 const MAX_DAYS_PER_FRAME := 20   # 单帧最多结算天数（防止卡顿后一次性结算爆量）
 const SAVE_PATH := "user://quillmead_save.json"
-const SAVE_VERSION := 4
+const SAVE_VERSION := 5
 
 const START_COINS := 25
 const START_HEARTS := 5
@@ -25,13 +25,29 @@ const SEED_FALLBACK := 4         # 破产保护：无钱无作物时村里接济
 
 # 庭院升级阶梯：每级向下扩展 1 排（3 块地），同时外栅栏随之下移，庭院面积变大
 const YARD_LEVELS := [
-	{"name": "初建小院", "cost": 0, "plots": 9, "extra_y": 0.0, "fence": "木篱笆"},
-	{"name": "南扩小院", "cost": 45, "plots": 12, "extra_y": 145.0, "fence": "加固木篱笆"},
-	{"name": "宽田庭院", "cost": 95, "plots": 15, "extra_y": 290.0, "fence": "彩绘木篱笆"},
-	{"name": "围合大院", "cost": 165, "plots": 18, "extra_y": 435.0, "fence": "石基木栅栏"},
-	{"name": "庄园庭院", "cost": 260, "plots": 21, "extra_y": 580.0, "fence": "庄园雕花围栏"},
-	{"name": "植物庄园", "cost": 380, "plots": 24, "extra_y": 725.0, "fence": "自由围栏（待开放）"},
+	{"name": "初建小院", "cost": 0, "plots": 9, "extra_y": 0.0, "fence": "木篱笆",
+	 "attrs": {"road": 1, "pond": 1, "tree": 1, "bed": 1}},
+	{"name": "南扩小院", "cost": 45, "plots": 12, "extra_y": 145.0, "fence": "加固木篱笆",
+	 "attrs": {"road": 2, "pond": 1, "tree": 1, "bed": 1}},
+	{"name": "宽田庭院", "cost": 95, "plots": 15, "extra_y": 290.0, "fence": "彩绘木篱笆",
+	 "attrs": {"road": 2, "pond": 2, "tree": 2, "bed": 1}},
+	{"name": "围合大院", "cost": 165, "plots": 18, "extra_y": 435.0, "fence": "石基木栅栏",
+	 "attrs": {"road": 3, "pond": 2, "tree": 2, "bed": 2}},
+	{"name": "庄园庭院", "cost": 260, "plots": 21, "extra_y": 580.0, "fence": "庄园雕花围栏",
+	 "attrs": {"road": 3, "pond": 3, "tree": 3, "bed": 2}},
+	{"name": "植物庄园", "cost": 380, "plots": 24, "extra_y": 725.0, "fence": "自由围栏（待开放）",
+	 "attrs": {"road": 3, "pond": 3, "tree": 3, "bed": 3}},
 ]
+# 物件默认布局（世界坐标）；与工具提取的精灵尺寸一致
+const BED_COLS := [958.7, 1142.8, 1326.9]
+const BED_ROWS := [465.4, 610.1, 755.9]
+const EXT_ROW_START := 1118.0
+const EXT_ROW_STEP := 145.0
+const BED_SIZE := Vector2(158.4, 110.0)
+const POND_HOME := Vector2(1635.2, 795.2)
+const POND_SIZE := Vector2(319.8, 230.8)
+const TREE_HOME := Vector2(1622.0, 190.0)
+const TREE_SIZE := Vector2(318.0, 290.6)
 
 # 作物表：适种季节、成熟所需生长天数、形态、果实/根部色与叶色、种子价、出售价
 var CROPS: Array = [
@@ -136,9 +152,42 @@ func next_yard_spec() -> Dictionary:
 	return YARD_LEVELS[idx]
 
 
-func _make_yard_data(level: int) -> Dictionary:
-	## 未来大地图 / 多人庭院 / 自由围院的预留数据结构
+func default_plot_pos(i: int) -> Vector2:
+	var col: int = i % 3
+	var row: int = i / 3
+	if row < BED_ROWS.size():
+		return Vector2(float(BED_COLS[col]), float(BED_ROWS[row]))
+	return Vector2(float(BED_COLS[col]), EXT_ROW_START + float(row - BED_ROWS.size()) * EXT_ROW_STEP)
+
+
+func _default_items(plot_count: int) -> Array:
+	var out: Array = []
+	for i in plot_count:
+		var p: Vector2 = default_plot_pos(i)
+		out.append({
+			"id": "bed_%d" % i, "kind": "bed", "plot": i,
+			"x": p.x, "y": p.y, "w": BED_SIZE.x, "h": BED_SIZE.y,
+		})
+	out.append({"id": "pond", "kind": "pond", "plot": -1,
+		"x": POND_HOME.x, "y": POND_HOME.y, "w": POND_SIZE.x, "h": POND_SIZE.y})
+	out.append({"id": "tree", "kind": "tree", "plot": -1,
+		"x": TREE_HOME.x, "y": TREE_HOME.y, "w": TREE_SIZE.x, "h": TREE_SIZE.y})
+	return out
+
+
+func _make_yard_data(level: int, keep_items: Array = []) -> Dictionary:
+	## 未来大地图 / 多人庭院 / 自由围院的预留数据结构；items 为可拖动物件
 	var spec: Dictionary = YARD_LEVELS[clampi(level, 1, YARD_LEVELS.size()) - 1]
+	var items: Array = _default_items(int(spec.plots))
+	var old_by_id := {}
+	for it in keep_items:
+		old_by_id[String(it.id)] = it
+	for i in items.size():
+		var id: String = String(items[i].id)
+		if old_by_id.has(id):
+			var old: Dictionary = old_by_id[id]
+			items[i].x = float(old.x)
+			items[i].y = float(old.y)
 	return {
 		"level": level,
 		"name": String(spec.name),
@@ -149,15 +198,54 @@ func _make_yard_data(level: int) -> Dictionary:
 			"segments": [],
 			"unlock_level": 6,
 		},
+		"attributes": (spec.attrs as Dictionary).duplicate(),
+		"items": items,
 		"plots": int(spec.plots),
-		"layout_version": 1,
+		"layout_version": 2,
 		"owner": "local",
 		"multiplayer": false,
 	}
 
 
+func find_item(id: String) -> Dictionary:
+	if not yard.has("items"):
+		return {}
+	for it in (yard.items as Array):
+		if String(it.id) == id:
+			return it
+	return {}
+
+
+func find_item_by_kind(kind: String) -> Dictionary:
+	if not yard.has("items"):
+		return {}
+	for it in (yard.items as Array):
+		if String(it.kind) == kind:
+			return it
+	return {}
+
+
+func move_item(id: String, x: float, y: float) -> bool:
+	## 拖拽移动物件：限制在当前庭院边界内
+	var it: Dictionary = find_item(id)
+	if it.is_empty():
+		return false
+	var b: Dictionary = yard.bounds
+	var hw: float = float(it.w) * 0.5
+	var hh: float = float(it.h) * 0.5
+	it.x = clampf(x, float(b.x) + hw, float(b.x) + float(b.w) - hw)
+	it.y = clampf(y, float(b.y) + hh, float(b.y) + float(b.h) - hh)
+	dirty_save = true
+	return true
+
+
+func attr_level(kind: String) -> int:
+	var attrs: Dictionary = yard.get("attributes", {})
+	return clampi(int(attrs.get(kind, 1)), 1, 3)
+
+
 func upgrade_yard() -> String:
-	## 庭院扩建：扣金币解锁新一排菜畦并扩大庭院面积
+	## 庭院扩建：扣金币解锁新一排菜畦、扩大庭院面积并同步升级道路/池塘/树/菜畦属性
 	if is_blocked():
 		return ""
 	var nxt: Dictionary = next_yard_spec()
@@ -166,16 +254,28 @@ func upgrade_yard() -> String:
 	var cost: int = int(nxt.cost)
 	if coins < cost:
 		return "金币不足：扩建%s需要 %d 金。" % [String(nxt.name), cost]
+	var old_items: Array = yard.get("items", [])
 	coins -= cost
 	yard_level += 1
 	var spec: Dictionary = yard_spec()
 	var target: int = int(spec.plots)
 	while plots.size() < target:
 		plots.append({"crop": -1, "growth": 0.0, "watered": false, "ripe_days": 0.0, "dead": false})
-	yard = _make_yard_data(yard_level)
+	yard = _make_yard_data(yard_level, old_items)
 	score += 10
 	dirty_save = true
-	return "庭院扩建为%s！新开垦 %d 块菜地，外栅栏已外移。" % [String(spec.name), target - (int(YARD_LEVELS[yard_level - 2].plots))]
+	var attrs: Dictionary = spec.attrs
+	var up: Array = []
+	if int(attrs.road) > int(YARD_LEVELS[yard_level - 2].attrs.road):
+		up.append("道路 Lv.%d" % int(attrs.road))
+	if int(attrs.pond) > int(YARD_LEVELS[yard_level - 2].attrs.pond):
+		up.append("池塘 Lv.%d" % int(attrs.pond))
+	if int(attrs.tree) > int(YARD_LEVELS[yard_level - 2].attrs.tree):
+		up.append("果树 Lv.%d" % int(attrs.tree))
+	if int(attrs.bed) > int(YARD_LEVELS[yard_level - 2].attrs.bed):
+		up.append("菜畦 Lv.%d" % int(attrs.bed))
+	var extra: String = ("；升级 " + "、".join(up)) if not up.is_empty() else ""
+	return "庭院扩建为%s！新开垦 %d 块菜地，外栅栏已外移%s。" % [String(spec.name), target - int(YARD_LEVELS[yard_level - 2].plots), extra]
 
 
 func is_blocked() -> bool:
@@ -391,7 +491,7 @@ func _settle_new_day(day_idx: int) -> Dictionary:
 				p.dead = true
 				msgs.append("%s 过季枯死了。" % String(c.name))
 		else:
-			var step: float = 1.0 / float(c.days)
+			var step: float = (1.0 / float(c.days)) * (1.0 + 0.08 * float(attr_level("bed") - 1))
 			p.growth += step if was_watered else step * 0.35
 			if float(p.growth) >= 1.0:
 				p.growth = 1.0
@@ -674,7 +774,7 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> bool:
 	## 兼容 v1/v2 旧档：能读就迁移，读不出就调用方回退新档
 	var ver: int = int(data.get("version", 0))
-	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4:
 		return false
 	var raw_plots = data.get("plots", [])
 	if typeof(raw_plots) != TYPE_ARRAY:
@@ -702,12 +802,17 @@ func from_dict(data: Dictionary) -> bool:
 			"ripe_days": maxf(0.0, float(d.get("ripe_days", 0.0))),
 			"dead": bool(d.get("dead", false)),
 		}
-	yard = _make_yard_data(yard_level)
 	var ry = data.get("yard", {})
-	if typeof(ry) == TYPE_DICTIONARY:
+	var old_items: Array = []
+	if typeof(ry) == TYPE_DICTIONARY and (ry as Dictionary).has("items"):
+		old_items = (ry as Dictionary).items
+	if typeof(ry) == TYPE_DICTIONARY and ver == SAVE_VERSION:
+		yard = _make_yard_data(yard_level, old_items)
 		for key in yard.keys():
 			if (ry as Dictionary).has(key):
 				yard[key] = (ry as Dictionary)[key]
+	else:
+		yard = _make_yard_data(yard_level, old_items)
 	yard["level"] = yard_level
 	yard["plots"] = expected_plots
 	var cc = data.get("counters", {})

@@ -2,16 +2,16 @@
 
 importer="texture"
 type="CompressedTexture2D"
-uid="uid://c6i5clmk2pxj8"
-path="res://.godot/imported/garden_spring.png-8fb9c0a591b3b7e83c5683e78fa73c48.ctex"
+uid="uid://b5dqtwpjgpfsj"
+path="res://.godot/imported/winter_pond.png-5bd6de4a7e7e60fe1f260afc79ec12c4.ctex"
 metadata={
 "vram_texture": false
 }
 
 [deps]
 
-source_file="res://assets/art/garden_spring.png"
-dest_files=["res://.godot/imported/garden_spring.png-8fb9c0a591b3b7e83c5683e78fa73c48.ctex"]
+source_file="res://assets/objects/winter_pond.png"
+dest_files=["res://.godot/imported/winter_pond.png-5bd6de4a7e7e60fe1f260afc79ec12c4.ctex"]
 
 [params]
 

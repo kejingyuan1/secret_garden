@@ -381,7 +381,7 @@ func _draw_shop() -> void:
 			var nxt: Dictionary = sim.next_yard_spec()
 			var spec: Dictionary = sim.yard_spec()
 			title = "庭院 Lv.%d · %s" % [sim.yard_level, String(spec.name)]
-			note = "已开垦 %d/%d 格" % [sim.plots.size(), sim.MAX_PLOTS]
+			note = "已开垦 %d/%d 格 · 按住物件可拖动" % [sim.plots.size(), sim.MAX_PLOTS]
 			bg = Color("#1d3324")
 			border = Color("#4f8a5c")
 			if nxt.is_empty():
