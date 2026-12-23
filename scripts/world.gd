@@ -68,6 +68,12 @@ var feed_timer: float = 0.0
 var fruits: Array = []
 var fruit_timer: float = 7.0
 var float_texts: Array = []
+var critters: Array = []
+var tex_bunny: Texture2D
+var tex_sparrow: Texture2D
+var tree_shake: float = 0.0
+var mouse_local := Vector2(-1.0, -1.0)
+var door_confirm_pending: bool = false
 
 # 角色与进出屋状态机
 var mode: String = "outside"
@@ -86,6 +92,87 @@ func _ready() -> void:
 	rng.seed = 20261222
 	_seed_fish()
 	_seed_rain()
+	tex_bunny = _make_pixel_tex([
+		"....kk....kk....",
+		"...kwwk..kwwk...",
+		"...kwpk..kwpk...",
+		"...kwpk..kwpk...",
+		"...kwwk..kwwk...",
+		"....kkwwwwkk....",
+		"...kwwwwwwwwk...",
+		"..kwwwwwwwwwwk..",
+		"..kwwwwwwwwwwk..",
+		"..kswwwwwwwwsk..",
+		"..kwwwwnwwwwwk..",
+		"...kwwwwwwwwk...",
+		"...kwwwwwwwwk...",
+		"....kwwwwwwk....",
+		"....kwwkkwwk....",
+		"....kww..wwk....",
+		"....kk....kk....",
+	], {
+		"k": Color("#2c241c"), "w": Color("#f6f1e6"), "s": Color("#d6cec2"),
+		"p": Color("#f4a8b8"), "n": Color("#d9778a"), "e": Color("#181410"),
+	})
+	tex_sparrow = _make_pixel_tex([
+		"................",
+		"..kk....kkkk....",
+		".kbbk..kbbbbbk..",
+		".kbbbkkbbbbbbk..",
+		"..kbbbbbbbbbbbk.",
+		"kbbbbbbbbbbbbbk.",
+		"kbbbbbbbbbbbbewy",
+		"kbbbbbbbbbbbbbbk",
+		".kbbbbwwwwbbbbk.",
+		"..kbbwwwwwwbbk..",
+		"...kwwwwwwwwk...",
+		"....kkwwwwkk....",
+		"......kkkk......",
+	], {
+		"k": Color("#2b2118"), "b": Color("#8a5a34"), "w": Color("#e8d6b8"),
+		"e": Color("#14100c"), "y": Color("#e8a636"),
+	})
+	_seed_critters()
+
+
+func _make_pixel_tex(rows: Array, pal: Dictionary) -> Texture2D:
+	## 由像素字符画生成硬边小精灵贴图：一次生成，绘制时只占一次 draw_texture_rect
+	var h: int = rows.size()
+	var w: int = String(rows[0]).length()
+	var img := Image.create(w, h, false, Image.FORMAT_RGBA8)
+	for y in h:
+		var line: String = String(rows[y])
+		for x in mini(w, line.length()):
+			var ch: String = line.substr(x, 1)
+			if pal.has(ch):
+				img.set_pixel(x, y, pal[ch])
+			else:
+				img.set_pixel(x, y, Color(0, 0, 0, 0))
+	return ImageTexture.create_from_image(img)
+
+
+func _seed_critters() -> void:
+	critters.clear()
+	var defs := [
+		["bunny", Vector2(610.0, 640.0)],
+		["bunny", Vector2(1190.0, 936.0)],
+		["sparrow", Vector2(1460.0, 565.0)],
+		["sparrow", Vector2(640.0, 292.0)],
+		["sparrow", Vector2(1045.0, 880.0)],
+	]
+	for d in defs:
+		critters.append({
+			"kind": String(d[0]),
+			"pos": Vector2(d[1]),
+			"home": Vector2(d[1]),
+			"target": Vector2(d[1]),
+			"vel": Vector2.ZERO,
+			"state": "idle",
+			"timer": rng.randf_range(0.5, 2.0),
+			"facing": 1,
+			"phase": rng.randf() * TAU,
+			"dust": 0.0,
+		})
 
 
 func _seed_fish() -> void:
@@ -122,8 +209,11 @@ func _process(delta: float) -> void:
 	if sim == null:
 		return
 	t += delta
+	mouse_local = to_local(get_viewport().get_mouse_position())
+	tree_shake = maxf(0.0, tree_shake - delta)
 	if mode == "outside":
 		_update_fish(delta)
+		_update_critters(delta)
 		_spawn_weather(delta)
 		_update_fruits(delta)
 	_update_player(delta)
@@ -194,6 +284,164 @@ func _update_fish(delta: float) -> void:
 			_spawn_particle_at("bubble", pos + Vector2(rng.randf_range(-8.0, 8.0), -8.0))
 		if float(f.fed) > 0.0:
 			f.fed = float(f.fed) - delta
+
+
+# ------------------------------------------------------------------ 小动物（兔子 / 麻雀 / 锦鲤）
+
+func _update_critters(delta: float) -> void:
+	for c in critters:
+		var st: String = String(c.state)
+		var p: Vector2 = c.pos
+		var v: Vector2 = c.vel
+		c.timer = float(c.timer) - delta
+		if st == "scamper":
+			c.dust = float(c.dust) - delta
+			if float(c.dust) <= 0.0:
+				c.dust = 0.07
+				var kind: String = "dust" if String(c.kind) == "bunny" else "feather"
+				_spawn_particle_at(kind, p + Vector2(rng.randf_range(-8.0, 8.0), 0.0))
+			p += v * delta
+			# 麻雀受惊时向上飞一段
+			if String(c.kind) == "sparrow":
+				p.y -= 55.0 * delta * clampf(float(c.timer), 0.0, 1.0)
+			v = v * pow(0.28, delta)
+			if float(c.timer) <= 0.0:
+				c.state = "idle"
+				c.home = Vector2(
+					clampf(p.x, GARDEN.position.x + 40.0, GARDEN.end.x - 40.0),
+					clampf(p.y, GARDEN.position.y + 40.0, GARDEN.end.y - 40.0)
+				)
+				c.timer = rng.randf_range(0.6, 1.8)
+				c.target = c.home
+		else:
+			if float(c.timer) <= 0.0 or p.distance_to(c.target) < 8.0:
+				c.timer = rng.randf_range(0.8, 2.4)
+				var a: float = rng.randf() * TAU
+				var r: float = rng.randf_range(20.0, 95.0)
+				var nt: Vector2 = Vector2(c.home) + Vector2(cos(a) * r, sin(a) * r * 0.6)
+				nt.x = clampf(nt.x, GARDEN.position.x + 40.0, GARDEN.end.x - 40.0)
+				nt.y = clampf(nt.y, GARDEN.position.y + 40.0, GARDEN.end.y - 40.0)
+				c.target = nt
+			var to: Vector2 = c.target - p
+			if to.length() > 1.0:
+				var sp: float = 30.0 if String(c.kind) == "bunny" else 44.0
+				v = to.normalized() * sp
+				p += v * delta
+				c.facing = 1 if v.x >= 0.0 else -1
+				c.phase = float(c.phase) + delta * 7.0
+			else:
+				v = Vector2.ZERO
+		c.pos = p
+		c.vel = v
+
+
+func animal_at(pos: Vector2) -> Dictionary:
+	## 优先命中锦鲤，其次地面小动物；返回 {"type": "fish"/"critter", "index": int}
+	for i in fish.size():
+		var f: Dictionary = fish[i]
+		if (f.pos as Vector2).distance_to(pos) <= float(f.size) * 2.2 + 8.0:
+			return {"type": "fish", "index": i}
+	for i in critters.size():
+		var c: Dictionary = critters[i]
+		if (c.pos as Vector2).distance_to(pos + Vector2(0.0, 16.0)) <= 34.0:
+			return {"type": "critter", "index": i}
+	return {}
+
+
+func scare_animal(pos: Vector2) -> String:
+	var hit: Dictionary = animal_at(pos)
+	if hit.is_empty():
+		return ""
+	var away: Vector2 = pos - (fish[int(hit.index)].pos if String(hit.type) == "fish" else critters[int(hit.index)].pos)
+	if away.length() < 1.0:
+		away = Vector2(rng.randf_range(-1.0, 1.0), rng.randf_range(-1.0, 1.0))
+	away = away.normalized()
+	if String(hit.type) == "fish":
+		var f: Dictionary = fish[int(hit.index)]
+		f.vel = away * 260.0
+		f.target = _clamp_pond((f.pos as Vector2) + away * 160.0)
+		f.fed = 0.0
+		for k in 3:
+			_spawn_particle_at("bubble", (f.pos as Vector2) + Vector2(rng.randf_range(-10.0, 10.0), rng.randf_range(-10.0, 10.0)))
+		_spawn_particle_at("ripple", f.pos)
+		return "锦鲤受惊，摆尾窜开了！"
+	var c: Dictionary = critters[int(hit.index)]
+	c.state = "scamper"
+	c.timer = rng.randf_range(0.75, 1.05)
+	c.vel = away * (270.0 if String(c.kind) == "bunny" else 300.0)
+	c.facing = 1 if c.vel.x >= 0.0 else -1
+	c.target = (c.pos as Vector2) + away * 240.0
+	c.dust = 0.0
+	var kind: String = "dust" if String(c.kind) == "bunny" else "feather"
+	_spawn_particle_at(kind, c.pos)
+	return "小兔子蹦蹦跳跳跑开了！" if String(c.kind) == "bunny" else "小麻雀扑棱着翅膀飞走了！"
+
+
+func _clamp_pond(p: Vector2) -> Vector2:
+	var ex: float = (p.x - POND_CX) / (POND_RX - 24.0)
+	var ey: float = (p.y - POND_CY) / (POND_RY - 24.0)
+	var l: float = sqrt(ex * ex + ey * ey)
+	if l > 1.0:
+		ex /= l
+		ey /= l
+	return Vector2(POND_CX + ex * (POND_RX - 24.0), POND_CY + ey * (POND_RY - 24.0))
+
+
+# ------------------------------------------------------------------ 环境可交互物件
+
+func poke_prop(pos: Vector2) -> String:
+	## 花草、灌木、藤架、烟囱、石灯、篱笆等：点哪都有可见反馈
+	if mode != "outside" or not GARDEN.has_point(pos):
+		return ""
+	var chimney := Rect2(720.0, 82.0, 100.0, 96.0)
+	if chimney.has_point(pos):
+		for k in 5:
+			_spawn_particle_at("smoke", Vector2(760.0 + rng.randf_range(-10.0, 10.0), 108.0 - float(k) * 4.0))
+		return "烟囱里冒出炊烟。"
+	var pergola := Rect2(1050.0, 120.0, 250.0, 210.0)
+	if pergola.has_point(pos):
+		for k in 14:
+			_spawn_particle_at("leaf", Vector2(rng.randf_range(1070.0, 1290.0), rng.randf_range(130.0, 200.0)))
+		_spawn_particle_at("butterfly", pos)
+		return "藤架上的叶子沙沙作响。"
+	var bushes := [Vector2(532.0, 462.0), Vector2(1427.0, 210.0), Vector2(1726.0, 564.0), Vector2(560.0, 844.0)]
+	for b in bushes:
+		if pos.distance_to(b) <= 68.0:
+			for k in 12:
+				_spawn_particle_at("leaf", b + Vector2(rng.randf_range(-40.0, 40.0), rng.randf_range(-36.0, 22.0)))
+			_spawn_particle_at("butterfly", b + Vector2(0.0, -18.0))
+			return "灌木丛晃了晃，飞出一只蝴蝶。"
+	var flowers := [Vector2(532.0, 695.0), Vector2(952.0, 975.0), Vector2(1586.0, 975.0), Vector2(616.0, 742.0)]
+	for fl in flowers:
+		if pos.distance_to(fl) <= 60.0:
+			var kind: String = "sparkle" if fl.x < 700.0 and fl.y > 700.0 else "petal"
+			for k in 10:
+				_spawn_particle_at(kind, fl + Vector2(rng.randf_range(-36.0, 36.0), rng.randf_range(-30.0, 20.0)))
+			return "石灯叮了一声。" if kind == "sparkle" else "花丛里飘起花瓣。"
+	# 篱笆（上下边缘）
+	if pos.y < GARDEN.position.y + 60.0 or pos.y > GARDEN.end.y - 60.0 or pos.x < GARDEN.position.x + 46.0 or pos.x > GARDEN.end.x - 46.0:
+		for k in 4:
+			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0)))
+		return "轻轻敲了敲木篱笆。"
+	return ""
+
+
+func walk_to(pos: Vector2) -> bool:
+	## 点空地：农夫走过去，脚下带起尘土
+	if mode != "outside" or fade_dir != 0 or entering or bool(player.walking):
+		return false
+	var dest := Vector2(
+		clampf(pos.x, GARDEN.position.x + 40.0, GARDEN.end.x - 40.0),
+		clampf(pos.y, GARDEN.position.y + 60.0, GARDEN.end.y - 30.0)
+	)
+	if dest.distance_to(player.pos) < 12.0:
+		return false
+	(player.path as Array).clear()
+	(player.path as Array).append(dest)
+	player.walking = true
+	pending_walk = ""
+	_spawn_particle_at("dust", player.pos)
+	return true
 
 
 func _random_pond_point() -> Vector2:
@@ -287,15 +535,16 @@ func tree_hit(pos: Vector2) -> bool:
 
 
 func shake_tree() -> String:
-	## 摇树：花瓣/落叶/雪花炸开，夏秋顺带掉一个果子
+	## 摇树：树冠可见晃动 + 大量花瓣/落叶/雪花炸开，夏秋顺带掉一个果子
+	tree_shake = 0.85
 	var season: String = _dominant_season()
 	var burst_kind: String = "petal"
 	if season == "Winter":
 		burst_kind = "snow"
 	elif season != "Spring":
 		burst_kind = "leaf"
-	for k in 14:
-		_spawn_particle_at(burst_kind, Vector2(CANOPY_CX + rng.randf_range(-CANOPY_RX * 0.8, CANOPY_RX * 0.8), CANOPY_CY + rng.randf_range(-CANOPY_RY * 0.7, CANOPY_RY * 0.6)))
+	for k in 34:
+		_spawn_particle_at(burst_kind, Vector2(CANOPY_CX + rng.randf_range(-CANOPY_RX * 0.9, CANOPY_RX * 0.9), CANOPY_CY + rng.randf_range(-CANOPY_RY * 0.7, CANOPY_RY * 0.6)))
 	if season == "Summer" or season == "Autumn":
 		_spawn_one_fruit(season)
 		return "摇了摇树，掉下一颗果子！"
@@ -372,9 +621,10 @@ func _update_player(delta: float) -> void:
 	if entering:
 		enter_timer += delta
 		door_open = clampf(enter_timer / 0.35, 0.0, 1.0)
-		if enter_timer >= 0.5:
+		if enter_timer >= 0.42 and door_open >= 0.99:
 			entering = false
-			_start_fade_out("enter")
+			# 门开到位后弹框询问是否进入，不自动切场景
+			door_confirm_pending = true
 	if door_close_timer > 0.0:
 		door_close_timer -= delta
 		door_open = clampf(door_close_timer / 0.4, 0.0, 1.0)
@@ -386,6 +636,27 @@ func _on_walk_done() -> void:
 		entering = true
 		enter_timer = 0.0
 		player.facing = 1
+	elif pending_walk == "":
+		_spawn_particle_at("dust", player.pos)
+
+
+func take_door_confirm() -> bool:
+	if door_confirm_pending:
+		door_confirm_pending = false
+		return true
+	return false
+
+
+func start_enter() -> void:
+	## 玩家在弹框中选择"进入小屋"
+	door_confirm_pending = false
+	_start_fade_out("enter")
+
+
+func cancel_door() -> void:
+	## 玩家选择"留在花园"：门缓缓关上
+	door_confirm_pending = false
+	door_close_timer = 0.45
 
 
 func _start_fade_out(then: String) -> void:
@@ -468,11 +739,14 @@ func reset_after_restart() -> void:
 	enter_timer = 0.0
 	door_open = 0.0
 	door_close_timer = 0.0
+	door_confirm_pending = false
+	tree_shake = 0.0
 	fade = 0.0
 	fade_dir = 0
 	pending_switch = ""
 	fish.clear()
 	_seed_fish()
+	_seed_critters()
 	for r in rain_spots:
 		r.y = rng.randf_range(GARDEN.position.y, GARDEN.end.y)
 		r.x = rng.randf_range(GARDEN.position.x, GARDEN.end.x)
@@ -516,9 +790,18 @@ func feed_at(pos: Vector2) -> bool:
 	feed_timer = 3.5
 	for f in fish:
 		f.target = feed_pos + Vector2(rng.randf_range(-40.0, 40.0), rng.randf_range(-28.0, 28.0))
+	_spawn_particle_at("splash", feed_pos)
 	_spawn_particle_at("ripple", feed_pos)
 	_spawn_particle_at("ripple", feed_pos + Vector2(9.0, 4.0))
+	_spawn_particle_at("ripple", feed_pos + Vector2(-7.0, -5.0))
 	return true
+
+
+func poke_ice(pos: Vector2) -> void:
+	## 冬季冰面：点了有冰屑与裂纹波纹
+	for k in 7:
+		_spawn_particle_at("ice", pos + Vector2(rng.randf_range(-14.0, 14.0), rng.randf_range(-10.0, 10.0)))
+	_spawn_particle_at("ripple", pos)
 
 
 func spawn_drops(plot_idx: int) -> void:
@@ -624,6 +907,35 @@ func _spawn_particle(kind: String) -> void:
 		"drop":
 			p.life = 0.5
 			p.vel = Vector2(rng.randf_range(-30.0, 30.0), rng.randf_range(-95.0, -45.0))
+		"dust":
+			p.life = 0.65
+			p.size = rng.randf_range(3.0, 6.0)
+			p.col = Color("#d9c79e")
+			p.vel = Vector2(rng.randf_range(-55.0, 55.0), rng.randf_range(-45.0, -12.0))
+		"feather":
+			p.life = 1.5
+			p.size = rng.randf_range(4.0, 7.0)
+			p.col = Color("#a47246")
+			p.vel = Vector2(rng.randf_range(-60.0, 60.0), rng.randf_range(-28.0, 18.0))
+		"smoke":
+			p.life = 2.6
+			p.size = rng.randf_range(6.0, 11.0)
+			p.col = Color("#e6e2da")
+			p.vel = Vector2(rng.randf_range(-12.0, 12.0), rng.randf_range(-42.0, -26.0))
+		"splash":
+			p.life = 0.7
+			p.vel = Vector2(rng.randf_range(-45.0, 45.0), rng.randf_range(-80.0, -30.0))
+			p.col = Color("#b8e6ff")
+		"ice":
+			p.life = 0.9
+			p.size = rng.randf_range(3.0, 6.0)
+			p.vel = Vector2(rng.randf_range(-90.0, 90.0), rng.randf_range(-75.0, -20.0))
+			p.col = Color("#dcf4ff")
+		"sparkle":
+			p.life = 1.1
+			p.size = rng.randf_range(3.0, 5.0)
+			p.vel = Vector2(rng.randf_range(-25.0, 25.0), rng.randf_range(-60.0, -20.0))
+			p.col = Color("#ffe9a8")
 	p.max_life = p.life
 	particles.append(p)
 	if particles.size() > MAX_PARTICLES:
@@ -669,6 +981,12 @@ func _update_particles(delta: float) -> void:
 					p.vel.y = float(p.vel.y) + sin(t * 3.0 + float(p.phase)) * 10.0 * delta
 			elif k == "drop":
 				p.vel.y = float(p.vel.y) + 330.0 * delta
+			elif k == "dust" or k == "ice" or k == "splash":
+				p.vel.y = float(p.vel.y) + 260.0 * delta
+			elif k == "smoke":
+				p.vel.x = float(p.vel.x) + w * 14.0 * delta
+			elif k == "feather":
+				p.vel.x = float(p.vel.x) + w * 20.0 * delta
 		if float(p.life) > 0.0 and (p.pos as Vector2).y < GARDEN.end.y + 12.0:
 			keep.append(p)
 	particles = keep
@@ -720,6 +1038,7 @@ func _draw_outside() -> void:
 	_draw_fish()
 	_draw_fruits()
 	_draw_plots()
+	_draw_critters()
 	_draw_particles()
 	if sim.rain:
 		_draw_rain()
@@ -733,11 +1052,29 @@ func _draw_garden_bg() -> void:
 	var prev: int = (cur + 3) % 4
 	var k: float = sim.in_transition()
 	var texs: Array = [TEX_SPRING, TEX_SUMMER, TEX_AUTUMN, TEX_WINTER]
+	var tex: Texture2D = texs[cur]
 	if k < 1.0:
 		draw_texture_rect(texs[prev], GARDEN, false)
-		draw_texture_rect(texs[cur], GARDEN, false, Color(1.0, 1.0, 1.0, k))
+		draw_texture_rect(tex, GARDEN, false, Color(1.0, 1.0, 1.0, k))
 	else:
-		draw_texture_rect(texs[cur], GARDEN, false)
+		draw_texture_rect(tex, GARDEN, false)
+	if tree_shake > 0.01:
+		## 摇树：把树冠区域从底图抠出并水平摆动叠画，形成可见的树冠晃动
+		var dx: float = sin(tree_shake * 48.0) * 13.0 * tree_shake
+		var rw: float = CANOPY_RX + 46.0
+		var rh: float = CANOPY_RY + 52.0
+		var wx: float = CANOPY_CX - rw
+		var wy: float = CANOPY_CY - rh
+		var tw: float = float(tex.get_width())
+		var th: float = float(tex.get_height())
+		var src := Rect2(
+			(wx - GARDEN.position.x) / GARDEN.size.x * tw,
+			(wy - GARDEN.position.y) / GARDEN.size.y * th,
+			rw * 2.0 / GARDEN.size.x * tw,
+			rh * 2.0 / GARDEN.size.y * th
+		)
+		var dst := Rect2(wx + dx, wy, rw * 2.0, rh * 2.0)
+		draw_texture_rect_region(tex, dst, src, Color(1.0, 1.0, 1.0, clampf(tree_shake * 1.25, 0.0, 0.92)))
 
 
 func _draw_inside() -> void:
@@ -925,7 +1262,7 @@ func _draw_drop_icon(c: Vector2) -> void:
 
 func _draw_door_state() -> void:
 	# 悬停提示框
-	if DOOR_TAP.has_point(get_viewport().get_mouse_position()) and fade_dir == 0 and not entering:
+	if DOOR_TAP.has_point(mouse_local) and fade_dir == 0 and not entering:
 		draw_rect(DOOR_RECT.grow(4.0), Color(1.0, 0.92, 0.62, 0.85), false, 3.0)
 		_px_circle(Vector2(DOOR_RECT.position.x - 16.0, DOOR_RECT.position.y + 10.0), 14.0, Color(0.08, 0.11, 0.09, 0.85))
 		var f: Font = CN_FONT
@@ -952,6 +1289,26 @@ func _draw_door_state() -> void:
 		draw_rect(Rect2(hinge_x - leaf_w, top_y + 3.0, leaf_w, bot_y - top_y - 2.0), Color("#c98a4a"))
 		draw_rect(Rect2(hinge_x - leaf_w + 3.0, top_y + 10.0, 4.0, bot_y - top_y - 16.0), Color("#e3a563"))
 		draw_rect(Rect2(hinge_x - leaf_w, top_y + 3.0, leaf_w, 3.0), Color("#e3a563"))
+
+
+# ------------------------------------------------------------------ 小动物
+
+func _draw_critters() -> void:
+	for c in critters:
+		var p: Vector2 = c.pos
+		var is_bunny: bool = String(c.kind) == "bunny"
+		var tex: Texture2D = tex_bunny if is_bunny else tex_sparrow
+		if tex == null:
+			continue
+		var h: float = 56.0 if is_bunny else 42.0
+		var w: float = h * float(tex.get_width()) / float(tex.get_height())
+		var moving: bool = String(c.state) == "scamper" or (c.vel as Vector2).length() > 4.0
+		var bob: float = absf(sin(float(c.phase))) * 4.0 if moving else 0.0
+		var f: float = 1.0 if int(c.facing) >= 0 else -1.0
+		_px_ellipse(p + Vector2(0.0, 4.0), w * 0.42, 6.0, Color(0, 0, 0, 0.22), 3.0)
+		draw_set_transform(p + Vector2(0.0, -bob), 0.0, Vector2(f, 1.0))
+		draw_texture_rect(tex, Rect2(-w * 0.5, -h, w, h), false)
+		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 # ------------------------------------------------------------------ 角色
@@ -1015,6 +1372,15 @@ func _draw_particles() -> void:
 				draw_arc(pos, 8.0 + kk * 42.0, 0.0, TAU, 28, Color(1.0, 1.0, 1.0, 0.7 * (1.0 - kk)), 3.0)
 			"drop":
 				draw_circle(pos, 4.0, Color(0.45, 0.76, 0.97, clampf(life / 0.35, 0.0, 0.9)))
+			"dust", "ice", "feather", "splash", "sparkle":
+				var c4: Color = p.col
+				var sz4: float = float(p.size)
+				var a4: float = clampf(life / float(p.max_life), 0.0, 1.0)
+				draw_rect(Rect2(pos.x - sz4 * 0.5, pos.y - sz4 * 0.5, sz4, sz4 * 0.7), Color(c4.r, c4.g, c4.b, a4 * 0.9))
+			"smoke":
+				var a5: float = 0.55 * clampf(life / float(p.max_life), 0.0, 1.0)
+				var s5: float = float(p.size) * (1.6 - 0.6 * clampf(life / float(p.max_life), 0.0, 1.0))
+				draw_circle(pos, s5, Color(0.92, 0.90, 0.86, a5))
 
 
 func _draw_rain() -> void:

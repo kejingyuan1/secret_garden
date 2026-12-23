@@ -1,9 +1,12 @@
 extends Node2D
-## 入口：串联模拟核心（sim）、花园世界（world）、信息面板（hud）与合成音效（audio），
-## 处理点击/触摸分发、结算弹层按钮、自动存档与截图自检。
+## 入口：串联模拟核心（sim）、花园世界（world）、信息面板（hud）与音效（audio），
+## 处理缩放/平移、点击/触摸分发、确认弹框、结算弹层、自动存档与截图自检。
 
 const SimScript := preload("res://scripts/sim.gd")
 const AudioScript := preload("res://scripts/audio.gd")
+const ZOOM_MIN := 1.0
+const ZOOM_MAX := 3.2
+const VIEW_CENTER := Vector2(1200.0, 540.0)
 
 var sim
 var world: Node2D
@@ -11,6 +14,14 @@ var hud: Control
 var audio: Node
 var hover_plot: int = -1
 var save_timer: float = 0.0
+
+# 镜头缩放与平移
+var zoom: float = 1.0
+var pointer_down: bool = false
+var pointer_start := Vector2.ZERO
+var pointer_moved: bool = false
+var touches: Dictionary = {}
+var pinch_dist: float = 0.0
 
 # 截图自检模式（命令行 -- --shot=<mode> --shot-out=<png>）：不读写玩家存档
 var shot_mode: String = ""
@@ -63,11 +74,17 @@ func _process(delta: float) -> void:
 	if shot_mode == "":
 		var events: Array = sim.advance(delta)
 		_apply_events(events)
+		if world.take_door_confirm():
+			hud.show_dialog("要进小屋看看吗？", "木门已经打开，屋里透出暖暖的灯光。", [
+				{"id": "enter", "label": "进入小屋"},
+				{"id": "cancel", "label": "留在花园"},
+			])
+			audio.play("door")
 		save_timer += delta
 		if not no_save and (save_timer >= 5.0 or (sim.dirty_save and save_timer >= 0.5)):
 			save_timer = 0.0
 			sim.save_game()
-	hover_plot = world.plot_at(get_viewport().get_mouse_position())
+	hover_plot = world.plot_at(world.to_local(get_viewport().get_mouse_position()))
 
 
 func _apply_events(events: Array) -> void:
@@ -85,22 +102,119 @@ func _apply_events(events: Array) -> void:
 		audio.play("chime")
 
 
+# ------------------------------------------------------------------ 镜头
+
+func _zoom_at(new_zoom: float, screen_pos: Vector2) -> void:
+	new_zoom = clampf(new_zoom, ZOOM_MIN, ZOOM_MAX)
+	if is_equal_approx(new_zoom, zoom):
+		return
+	var before: Vector2 = (screen_pos - world.position) / zoom
+	zoom = new_zoom
+	world.scale = Vector2(zoom, zoom)
+	world.position = screen_pos - before * zoom
+	_clamp_camera()
+
+
+func _clamp_camera() -> void:
+	if zoom <= 1.001:
+		world.position = Vector2.ZERO
+		return
+	var z: float = zoom
+	var g: Rect2 = world.GARDEN
+	var min_x: float = 390.0 - g.end.x * z + 220.0
+	var max_x: float = 1920.0 - g.position.x * z - 220.0
+	var min_y: float = 0.0 - g.end.y * z + 220.0
+	var max_y: float = 1080.0 - g.position.y * z - 220.0
+	world.position.x = (min_x + max_x) * 0.5 if min_x > max_x else clampf(world.position.x, min_x, max_x)
+	world.position.y = (min_y + max_y) * 0.5 if min_y > max_y else clampf(world.position.y, min_y, max_y)
+
+
+func _touch_dist() -> float:
+	var keys: Array = touches.keys()
+	if keys.size() < 2:
+		return 0.0
+	return (touches[keys[0]] as Vector2).distance_to(touches[keys[1]] as Vector2)
+
+
+func _touch_mid() -> Vector2:
+	var keys: Array = touches.keys()
+	if keys.size() < 2:
+		return VIEW_CENTER
+	return ((touches[keys[0]] as Vector2) + (touches[keys[1]] as Vector2)) * 0.5
+
+
+# ------------------------------------------------------------------ 输入
+
 func _unhandled_input(event: InputEvent) -> void:
-	var click_pos := Vector2(-1.0, -1.0)
 	if event is InputEventMouseButton:
 		var mb: InputEventMouseButton = event
-		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT:
-			click_pos = mb.position
-	elif event is InputEventScreenTouch:
+		if mb.button_index == MOUSE_BUTTON_WHEEL_UP and mb.pressed:
+			_zoom_at(zoom * 1.18, mb.position)
+			return
+		if mb.button_index == MOUSE_BUTTON_WHEEL_DOWN and mb.pressed:
+			_zoom_at(zoom / 1.18, mb.position)
+			return
+		if mb.button_index == MOUSE_BUTTON_LEFT:
+			if mb.pressed:
+				pointer_down = true
+				pointer_start = mb.position
+				pointer_moved = false
+			else:
+				pointer_down = false
+				if not pointer_moved:
+					_handle_tap(mb.position)
+		return
+	if event is InputEventMouseMotion and pointer_down:
+		var mm: InputEventMouseMotion = event
+		if zoom > 1.01 and (mm.position - pointer_start).length() > 10.0:
+			pointer_moved = true
+		if pointer_moved:
+			world.position += mm.relative
+			_clamp_camera()
+		return
+	if event is InputEventScreenTouch:
 		var st: InputEventScreenTouch = event
 		if st.pressed:
-			click_pos = st.position
-	if click_pos.x >= 0.0:
-		_on_click(click_pos)
-		# 每次有效操作立即落盘（持久化：点一下就算数，杀进程也不丢）
-		if sim != null and not no_save and sim.dirty_save:
-			sim.save_game()
-			save_timer = 0.0
+			touches[st.index] = st.position
+			if touches.size() == 1:
+				pointer_down = true
+				pointer_start = st.position
+				pointer_moved = false
+			elif touches.size() == 2:
+				pointer_moved = true
+				pinch_dist = _touch_dist()
+		else:
+			touches.erase(st.index)
+			if touches.size() < 2:
+				pinch_dist = 0.0
+			if touches.is_empty():
+				pointer_down = false
+				if not pointer_moved:
+					_handle_tap(st.position)
+		return
+	if event is InputEventScreenDrag:
+		var sd: InputEventScreenDrag = event
+		touches[sd.index] = sd.position
+		if touches.size() >= 2:
+			var nd: float = _touch_dist()
+			if pinch_dist > 1.0 and nd > 1.0:
+				_zoom_at(zoom * nd / pinch_dist, _touch_mid())
+			pinch_dist = nd
+			pointer_moved = true
+		elif pointer_down and zoom > 1.01:
+			if (sd.position - pointer_start).length() > 12.0:
+				pointer_moved = true
+			if pointer_moved:
+				world.position += sd.relative
+				_clamp_camera()
+
+
+func _handle_tap(pos: Vector2) -> void:
+	_on_click(pos)
+	# 每次有效操作立即落盘（持久化：点一下就算数，杀进程也不丢）
+	if sim != null and not no_save and sim.dirty_save:
+		sim.save_game()
+		save_timer = 0.0
 
 
 func _on_click(pos: Vector2) -> void:
@@ -116,43 +230,75 @@ func _on_click(pos: Vector2) -> void:
 		elif act == "restart":
 			_restart_game()
 		return
+	# 1) 确认弹框（进屋询问等）
+	if not hud.dialog.is_empty():
+		var dact: String = hud.hit_dialog(pos)
+		if dact == "enter":
+			hud.hide_dialog()
+			world.start_enter()
+			audio.play("door")
+		elif dact == "cancel":
+			hud.hide_dialog()
+			world.cancel_door()
+			audio.play("click")
+		return
+	# 2) 右下角缩放控件
+	var zid: String = hud.hit_zoom(pos)
+	if zid != "":
+		match zid:
+			"zoom_in":
+				_zoom_at(zoom * 1.25, VIEW_CENTER)
+			"zoom_out":
+				_zoom_at(zoom / 1.25, VIEW_CENTER)
+			"zoom_reset":
+				_zoom_at(1.0, VIEW_CENTER)
+		audio.play("click")
+		return
 	if world.fade > 0.02:
 		return
-	# 室内：只能点门回到花园
+	var wpos: Vector2 = world.to_local(pos)
+	# 室内：点门回到花园
 	if world.mode == "inside":
-		if world.inside_door_hit(pos):
+		if world.inside_door_hit(wpos):
 			if world.exit_house():
 				audio.play("door")
 		return
-	# 1) HUD 速度按钮
-	var b: String = hud.hit_button(pos)
-	if b != "":
-		match b:
-			"pause":
-				sim.speed = 0.0
-			"1x":
-				sim.speed = 1.0
-			"2x":
-				sim.speed = 2.0
-			"4x":
-				sim.speed = 4.0
-			"next":
-				_apply_events(sim.skip_day())
-		sim.dirty_save = true
-		audio.play("click")
-		return
-	# 1b) 村舍商店升级
-	var sh: String = hud.hit_shop(pos)
-	if sh != "":
-		var r: String = sim.buy_upgrade(sh)
+	# 3) 订单卡片：交付背包里能交的作物
+	var oi: int = hud.hit_order(pos)
+	if oi >= 0:
+		var r: String = sim.deliver_all()
 		if r != "":
 			sim.push_log(r)
-			audio.play("harvest" if r.begins_with("买到") else "deny")
+			sim.dirty_save = true
+			audio.play("harvest")
+			world.spawn_float_text(Vector2(world.CANOPY_CX - 420.0, 520.0), "交付订单", Color("#8fdc5a"))
+		else:
+			audio.play("deny")
+		return
+	# 4) 背包：交付 / 卖出
+	var bag: Dictionary = hud.hit_bag(pos)
+	if not bag.is_empty():
+		var cid: String = String(bag.id)
+		var msg: String = sim.deliver_item(cid) if String(bag.action) == "deliver" else sim.sell_item(cid)
+		if msg != "":
+			sim.push_log(msg)
+			sim.dirty_save = true
+			audio.play("harvest" if String(bag.action) == "sell" or msg.contains("订单完成") else "click")
+		else:
+			audio.play("deny")
+		return
+	# 5) 村舍商店升级
+	var sh: String = hud.hit_shop(pos)
+	if sh != "":
+		var sr: String = sim.buy_upgrade(sh)
+		if sr != "":
+			sim.push_log(sr)
+			audio.play("harvest" if sr.begins_with("买到") else "deny")
 			sim.dirty_save = true
 		else:
 			audio.play("deny")
 		return
-	# 2) 作物行（选种）
+	# 6) 种子行
 	var ci: int = hud.hit_crop(pos)
 	if ci >= 0:
 		if sim.selected_crop != ci:
@@ -161,8 +307,23 @@ func _on_click(pos: Vector2) -> void:
 			sim.dirty_save = true
 			audio.play("click")
 		return
-	# 3) 菜畦格：播种 / 浇水 / 收获 / 清枯（金币变化会浮字提示，保证点哪都有反馈）
-	var pi: int = world.plot_at(pos)
+	# 7) 点动物（锦鲤 / 兔子 / 麻雀）→ 受惊跑开
+	var ani: Dictionary = world.animal_at(wpos)
+	if not ani.is_empty():
+		var amsg: String = world.scare_animal(wpos)
+		if amsg != "":
+			sim.push_log(amsg)
+			world.spawn_float_text(wpos + Vector2(0.0, -36.0), "跑开啦！", Color("#ffe08a"))
+			audio.play("feed" if String(ani.type) == "fish" else "click")
+		return
+	# 8) 屋门：走过去 → 开门 → 弹框询问是否进入
+	if world.door_hit(wpos):
+		if world.go_to_door():
+			sim.push_log("走向小屋……")
+			audio.play("click")
+		return
+	# 9) 菜畦格：播种 / 浇水 / 收获 / 清枯
+	var pi: int = world.plot_at(wpos)
 	if pi >= 0:
 		var before: int = sim.coins
 		var msg: String = sim.tap_plot(pi)
@@ -184,7 +345,8 @@ func _on_click(pos: Vector2) -> void:
 				fcol = Color("#b7e6a0")
 			elif msg.begins_with("收获"):
 				audio.play("harvest")
-				ftext = ("订单完成！+%d 金" % gain) if msg.contains("订单完成") else ("+%d 金" % gain)
+				ftext = "收获 · 已入背包"
+				fcol = Color("#ffe08a")
 			elif msg.begins_with("清掉"):
 				audio.play("plant")
 				ftext = "已清除"
@@ -198,32 +360,8 @@ func _on_click(pos: Vector2) -> void:
 		else:
 			audio.play("deny")
 		return
-	# 4) 屋门：走过去 → 开门 → 进屋
-	if world.door_hit(pos):
-		if world.go_to_door():
-			sim.push_log("走向小屋……")
-			audio.play("click")
-		return
-	# 4b) 樱花树：摇树掉花瓣/果子
-	if world.tree_hit(pos):
-		sim.push_log(world.shake_tree())
-		audio.play("click")
-		world.spawn_float_text(Vector2(world.CANOPY_CX, world.CANOPY_CY + 60.0), "摇了摇树", Color("#ffd0e2"))
-		return
-	# 5) 鱼池：投喂
-	if world.pond_contains(pos):
-		if world.feed_at(pos):
-			sim.counters.fed = int(sim.counters.fed) + 1
-			sim.push_log("喂了锦鲤。")
-			sim.dirty_save = true
-			audio.play("feed")
-			world.spawn_float_text(pos + Vector2(0.0, -40.0), "喂了锦鲤", Color("#9ad1f0"))
-		else:
-			sim.push_log("鱼池结冰了，喂不了鱼。")
-			audio.play("deny")
-		return
-	# 6) 树下落果：拾取换钱
-	var fi: int = world.fruit_at(pos)
+	# 10) 树下落果：拾取换钱
+	var fi: int = world.fruit_at(wpos)
 	if fi >= 0:
 		var fpos: Vector2 = world.fruits[fi].pos
 		var fname: String = world.collect_fruit(fi)
@@ -234,9 +372,41 @@ func _on_click(pos: Vector2) -> void:
 			audio.play("harvest")
 			world.spawn_float_text(fpos + Vector2(0.0, -30.0), "+%d 金" % gain, Color("#ffe08a"))
 		return
+	# 11) 鱼池：投喂 / 冬季敲冰
+	if world.pond_contains(wpos):
+		if world.feed_at(wpos):
+			sim.counters.fed = int(sim.counters.fed) + 1
+			sim.push_log("喂了锦鲤。")
+			sim.dirty_save = true
+			audio.play("feed")
+			world.spawn_float_text(wpos + Vector2(0.0, -40.0), "喂了锦鲤", Color("#9ad1f0"))
+		else:
+			world.poke_ice(wpos)
+			sim.push_log("鱼池结冰了，敲了敲冰面。")
+			audio.play("click")
+			world.spawn_float_text(wpos + Vector2(0.0, -40.0), "冰面纹丝不动", Color("#cfefff"))
+		return
+	# 12) 樱花树：摇树掉花瓣/果子
+	if world.tree_hit(wpos):
+		sim.push_log(world.shake_tree())
+		audio.play("click")
+		world.spawn_float_text(Vector2(world.CANOPY_CX, world.CANOPY_CY + 60.0), "摇了摇树", Color("#ffd0e2"))
+		return
+	# 13) 花草/灌木/藤架/烟囱/石灯/篱笆
+	var prop_msg: String = world.poke_prop(wpos)
+	if prop_msg != "":
+		sim.push_log(prop_msg)
+		audio.play("click")
+		world.spawn_float_text(wpos + Vector2(0.0, -28.0), "沙沙…", Color("#d6f0c8"))
+		return
+	# 14) 空地：农夫走过去
+	if world.walk_to(wpos):
+		audio.play("click")
 
 
 func _restart_game() -> void:
+	hud.hide_dialog()
+	_zoom_at(1.0, VIEW_CENTER)
 	sim.new_game()
 	world.reset_after_restart()
 	hover_plot = -1
@@ -253,6 +423,8 @@ func _notification(what: int) -> void:
 			sim.save_game()
 	elif what == NOTIFICATION_APPLICATION_RESUMED:
 		hover_plot = -1
+		touches.clear()
+		pointer_down = false
 
 
 # ------------------------------------------------------------------ 截图自检

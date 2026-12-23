@@ -27,15 +27,18 @@ func _run() -> void:
 	await process_frame
 	await process_frame
 	print("[1] launch#1: coins=", m1.sim.coins, " path=", m1.sim.save_path, " save_exists=", FileAccess.file_exists(TEST_SAVE))
-	# 收成熟 Beetroot（完成教学单）→ 在 3 号地种番茄（扣 3c）
+	# 收成熟 Beetroot 入背包 → 点订单卡片交付（完成教学单）→ 在 3 号地种番茄（扣 3c）
 	m1._on_click(m1.world._plot_center(4))
+	m1._on_click(m1.hud.order_rects[0].rect.get_center())
 	m1._on_click(m1.world._plot_center(3))
 	await process_frame
 	var expect_coins: int = m1.sim.coins
 	var expect_done: int = m1.sim.orders_done
 	var expect_crop: int = int(m1.sim.plots[3].crop)
 	var expect_day: int = m1.sim.day_index()
-	print("[2] actions: coins=", expect_coins, " orders_done=", expect_done, " plot3.crop=", expect_crop)
+	m1.sim.inventory["carrot"] = 2
+	m1.sim.dirty_save = true
+	print("[2] actions: coins=", expect_coins, " orders_done=", expect_done, " plot3.crop=", expect_crop, " bag=", m1.sim.inventory)
 	# 等自动存盘（dirty 后 0.5s 内）再模拟切后台
 	await create_timer(1.2).timeout
 	m1.notification(Node.NOTIFICATION_APPLICATION_PAUSED)
@@ -52,8 +55,8 @@ func _run() -> void:
 	await process_frame
 	var restored: bool = m2.sim.coins == expect_coins and m2.sim.orders_done == expect_done \
 		and int(m2.sim.plots[3].crop) == expect_crop and m2.sim.day_index() >= expect_day \
-		and bool(m2.sim.orders[0].done)
-	print("[4] launch#2: coins=", m2.sim.coins, " orders_done=", m2.sim.orders_done, " plot3.crop=", m2.sim.plots[3].crop, " day=", m2.sim.day_index(), " order0.done=", m2.sim.orders[0].done, " => RESTORE_OK=", restored)
+		and bool(m2.sim.orders[0].done) and int(m2.sim.inventory.get("carrot", 0)) == 2
+	print("[4] launch#2: coins=", m2.sim.coins, " orders_done=", m2.sim.orders_done, " plot3.crop=", m2.sim.plots[3].crop, " day=", m2.sim.day_index(), " order0.done=", m2.sim.orders[0].done, " bag=", m2.sim.inventory, " => RESTORE_OK=", restored)
 	m2.queue_free()
 	await process_frame
 

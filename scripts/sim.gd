@@ -13,7 +13,7 @@ const RIPE_KEEP_DAYS := 6.0      # 成熟后 6 天不收会枯萎
 const MAX_LOG := 6
 const MAX_DAYS_PER_FRAME := 20   # 单帧最多结算天数（防止卡顿后一次性结算爆量）
 const SAVE_PATH := "user://quillmead_save.json"
-const SAVE_VERSION := 2
+const SAVE_VERSION := 3
 
 const START_COINS := 25
 const START_HEARTS := 5
@@ -48,6 +48,7 @@ var coins: int = START_COINS
 var hearts: int = START_HEARTS
 var score: int = 0
 var orders: Array = []            # 本周订单 [{items:{id:n}, have:{id:n}, reward:int, done:bool}]
+var inventory: Dictionary = {}    # 背包/仓库：作物 id -> 数量
 var upgrades: Dictionary = {"can": false, "greenhouse": false}
 var orders_done: int = 0
 var result: String = ""           # "" | "won" | "lost"
@@ -72,6 +73,7 @@ func new_game() -> void:
 	score = 0
 	upgrades = {"can": false, "greenhouse": false}
 	orders = []
+	inventory = {}
 	orders_done = 0
 	result = ""
 	result_ack = false
@@ -228,6 +230,13 @@ func _has_living_crop() -> bool:
 	return false
 
 
+func _has_inventory() -> bool:
+	for k in inventory.keys():
+		if int(inventory[k]) > 0:
+			return true
+	return false
+
+
 # ------------------------------------------------------------------ 时间推进
 
 func advance(dt: float) -> Array:
@@ -321,7 +330,7 @@ func _settle_new_day(day_idx: int) -> Dictionary:
 		p.watered = rain or auto_water
 
 	# 破产保护：没钱且地里没有任何活作物时，村里接济一点种子钱（避免死局）
-	if result == "" and coins < 2 and not _has_living_crop():
+	if result == "" and coins < 2 and not _has_living_crop() and not _has_inventory():
 		coins += SEED_FALLBACK
 		msgs.append("村里接济了 %d 金币买种子。" % SEED_FALLBACK)
 	return ev
@@ -358,36 +367,9 @@ func tap_plot(i: int) -> String:
 		var cid: String = String(c2.id)
 		harvested_by_crop[nm] = int(harvested_by_crop.get(nm, 0)) + 1
 		counters.harvested = int(counters.harvested) + 1
-		var msg := ""
-		for o in orders:
-			var od: Dictionary = o
-			if bool(od.done):
-				continue
-			var need: Dictionary = od.items
-			var have: Dictionary = od.have
-			if need.has(cid) and int(have.get(cid, 0)) < int(need[cid]):
-				have[cid] = int(have.get(cid, 0)) + 1
-				if _order_done(od):
-					od.done = true
-					coins += int(od.reward)
-					score += int(od.reward)
-					orders_done += 1
-					hearts = mini(hearts + 1, START_HEARTS)
-					msg = "收获%s。订单完成！+%d 金" % [nm, int(od.reward)]
-					if _all_orders_done():
-						coins += WEEK_BONUS
-						score += WEEK_BONUS
-						msg += " 本周全清奖励 +%d 金" % WEEK_BONUS
-				else:
-					msg = "收获%s。订单进度 %d/%d" % [nm, int(have[cid]), int(need[cid])]
-				break
-		if msg == "":
-			var sp: int = int(c2.sell)
-			coins += sp
-			score += sp
-			msg = "收获%s，售出 +%d 金" % [nm, sp]
+		inventory[cid] = int(inventory.get(cid, 0)) + 1
 		_reset_plot(p)
-		return msg
+		return "收获%s，已放入背包。" % nm
 	if bool(p.watered) or rain or bool(upgrades.can):
 		return "%s已经浇过水了。" % String(c2.name)
 	p.watered = true
@@ -412,6 +394,117 @@ func buy_upgrade(which: String) -> String:
 	return "买到了%s！（%s）" % [title, "每天自动浇水" if which == "can" else "过季作物也能生长了"]
 
 
+func bag_items() -> Array:
+	## 背包清单：按作物表顺序返回有库存的作物，含是否订单需要
+	var out: Array = []
+	for c in CROPS:
+		var cid: String = String(c.id)
+		var n: int = int(inventory.get(cid, 0))
+		if n <= 0:
+			continue
+		out.append({
+			"id": cid,
+			"name": String(c.name),
+			"count": n,
+			"sell": int(c.sell),
+			"wanted": _is_wanted(cid),
+		})
+	return out
+
+
+func _is_wanted(cid: String) -> bool:
+	for o in orders:
+		if bool(o.done):
+			continue
+		var need: Dictionary = o.items
+		var have: Dictionary = o.have
+		if need.has(cid) and int(have.get(cid, 0)) < int(need[cid]):
+			return true
+	return false
+
+
+func _complete_order(od: Dictionary) -> String:
+	od.done = true
+	coins += int(od.reward)
+	score += int(od.reward)
+	orders_done += 1
+	hearts = mini(hearts + 1, START_HEARTS)
+	var msg := "订单完成！+%d 金" % int(od.reward)
+	if _all_orders_done():
+		coins += WEEK_BONUS
+		score += WEEK_BONUS
+		msg += " 本周全清奖励 +%d 金" % WEEK_BONUS
+	return msg
+
+
+func deliver_item(cid: String) -> String:
+	## 从背包交付 1 个作物到匹配订单
+	if is_blocked():
+		return ""
+	if int(inventory.get(cid, 0)) <= 0:
+		return ""
+	for o in orders:
+		var od: Dictionary = o
+		if bool(od.done):
+			continue
+		var need: Dictionary = od.items
+		var have: Dictionary = od.have
+		if need.has(cid) and int(have.get(cid, 0)) < int(need[cid]):
+			inventory[cid] = int(inventory[cid]) - 1
+			if int(inventory[cid]) <= 0:
+				inventory.erase(cid)
+			have[cid] = int(have.get(cid, 0)) + 1
+			var c: Dictionary = _crop_by_id(cid)
+			if _order_done(od):
+				return "交付%s。%s" % [String(c.name), _complete_order(od)]
+			return "交付%s。订单进度 %d/%d" % [String(c.name), int(have[cid]), int(need[cid])]
+	return "当前订单不需要%s。" % String(_crop_by_id(cid).name)
+
+
+func deliver_all() -> String:
+	## 点击订单卡片：把背包里能交的作物尽量交付
+	if is_blocked():
+		return ""
+	var parts: Array = []
+	var guard := 0
+	while guard < 40:
+		guard += 1
+		var did := false
+		for o in orders:
+			if bool(o.done):
+				continue
+			var need: Dictionary = o.items
+			var have: Dictionary = o.have
+			for cid in need.keys():
+				if int(inventory.get(cid, 0)) > 0 and int(have.get(cid, 0)) < int(need[cid]):
+					var r: String = deliver_item(String(cid))
+					if r != "":
+						parts.append(r)
+						did = true
+					break
+			if did:
+				break
+		if not did:
+			break
+	return "；".join(parts)
+
+
+func sell_item(cid: String) -> String:
+	## 从背包卖出 1 个作物
+	if is_blocked():
+		return ""
+	if int(inventory.get(cid, 0)) <= 0:
+		return ""
+	var c: Dictionary = _crop_by_id(cid)
+	inventory[cid] = int(inventory[cid]) - 1
+	if int(inventory[cid]) <= 0:
+		inventory.erase(cid)
+	var sp: int = int(c.sell)
+	coins += sp
+	score += sp
+	return "售出%s +%d 金" % [String(c.name), sp]
+
+
 func add_fruit_income() -> int:
 	## 拾取落果：+2 金币
 	if is_blocked():
@@ -422,7 +515,10 @@ func add_fruit_income() -> int:
 
 
 func next_hint() -> String:
-	## 面板 "Next:" 提示：先收本周订单需要的成熟作物，再收任何成熟作物，再浇水，再播种
+	## 面板提示：先交付背包里订单需要的作物，再收成熟作物，再浇水/播种
+	for b in bag_items():
+		if bool(b.wanted):
+			return "下一步：点订单交付%s" % String(b.name)
 	for i in plots.size():
 		var p: Dictionary = plots[i]
 		if int(p.crop) >= 0 and not bool(p.dead) and float(p.growth) >= 1.0:
@@ -444,6 +540,8 @@ func next_hint() -> String:
 			if coins >= int(sel.seed):
 				return "下一步：播种%s（%d 金）" % [String(sel.name), int(sel.seed)]
 			return "金币不足了，先收获卖钱"
+	if not bag_items().is_empty():
+		return "下一步：在背包卖出作物换金币"
 	return "花园打理好了，看看订单吧。"
 
 
@@ -493,6 +591,7 @@ func to_dict() -> Dictionary:
 		"hearts": hearts,
 		"score": score,
 		"orders": (orders as Array).duplicate(true),
+		"inventory": (inventory as Dictionary).duplicate(),
 		"upgrades": (upgrades as Dictionary).duplicate(),
 		"orders_done": orders_done,
 		"result": result,
@@ -501,18 +600,25 @@ func to_dict() -> Dictionary:
 
 
 func from_dict(data: Dictionary) -> bool:
-	## 兼容 v1（无经营玩法）旧档：能读就迁移，读不出就调用方回退新档
+	## 兼容 v1/v2 旧档：能读就迁移，读不出就调用方回退新档
 	var ver: int = int(data.get("version", 0))
-	if ver != SAVE_VERSION and ver != 1:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2:
 		return false
 	var raw_plots = data.get("plots", [])
-	if typeof(raw_plots) != TYPE_ARRAY or (raw_plots as Array).size() != PLOT_COUNT:
+	if typeof(raw_plots) != TYPE_ARRAY:
 		return false
+	if (raw_plots as Array).size() != PLOT_COUNT:
+		if ver == SAVE_VERSION:
+			return false
+		raw_plots = []
 	total_day = maxf(0.0, float(data.get("total_day", 0.0)))
 	var sp: float = float(data.get("speed", 1.0))
 	speed = sp if (sp == 0.0 or sp == 1.0 or sp == 2.0 or sp == 4.0) else 1.0
 	selected_crop = clampi(int(data.get("selected_crop", 0)), 0, CROPS.size() - 1)
 	plots.clear()
+	if (raw_plots as Array).is_empty():
+		for i in PLOT_COUNT:
+			plots.append({"crop": -1, "growth": 0.0, "watered": false, "ripe_days": 0.0, "dead": false})
 	for rp in raw_plots:
 		var d: Dictionary = rp
 		plots.append({
@@ -568,6 +674,14 @@ func from_dict(data: Dictionary) -> bool:
 				if not have.has(k):
 					have[k] = 0
 			orders.append({"items": items, "have": have, "reward": max(0, int(rd.get("reward", 0))), "done": bool(rd.get("done", false))})
+	inventory = {}
+	var inv = data.get("inventory", {})
+	if typeof(inv) == TYPE_DICTIONARY:
+		for k in (inv as Dictionary).keys():
+			var cid: String = String(k)
+			var n: int = int((inv as Dictionary)[k])
+			if n > 0 and _crop_by_id(cid).id == cid:
+				inventory[cid] = n
 	upgrades = {"can": false, "greenhouse": false}
 	var ru = data.get("upgrades", {})
 	if typeof(ru) == TYPE_DICTIONARY:

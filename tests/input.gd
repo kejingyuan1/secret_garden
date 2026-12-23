@@ -1,23 +1,25 @@
 extends SceneTree
 ## 真实输入注入测试：走 Input.parse_input_event → SceneTree → main._unhandled_input 的完整链路，
-## 验证鼠标点击与触摸都能驱动播种/浇水（而非直接调函数绕开输入）。
+## 验证鼠标点击、触摸点击、缩放按钮都能驱动真实状态变化（而非直接调函数绕开输入）。
 
 func _init() -> void:
 	call_deferred("_run")
 
 
 func _run() -> void:
+	get_root().size = Vector2i(1920, 1080)
 	var main = load("res://main.tscn").instantiate()
 	root.add_child(main)
 	await process_frame
 	await process_frame
 	main.no_save = true
 	main.sim.save_path = ""
+	main.sim.new_game()
 	main.sim.speed = 0.0
 	var pos: Vector2 = main.world._plot_center(3)
 	print("[1] before: crop=", main.sim.plots[3].crop, " coins=", main.sim.coins)
 
-	# 鼠标点击（按下 + 抬起）
+	# 鼠标点击（按下 + 抬起）→ 播种
 	var ev := InputEventMouseButton.new()
 	ev.button_index = MOUSE_BUTTON_LEFT
 	ev.pressed = true
@@ -42,19 +44,25 @@ func _run() -> void:
 	Input.parse_input_event(tu)
 	await process_frame
 	await process_frame
-	print("[3] touch tap: watered=", main.sim.plots[3].watered, " counters.watered=", main.sim.counters.watered, " last_log=", main.sim.log_lines.back())
+	print("[3] touch tap: watered=", main.sim.plots[3].watered, " watered_count=", main.sim.counters.watered)
 
-	# 点 4x 按钮（输入链路到 HUD）
+	# 点右下角"＋"缩放按钮（正式版已无加速按钮）
 	var bpos := Vector2(0, 0)
-	for b in main.hud.btn_rects:
-		if String(b.id) == "4x":
+	for b in main.hud.zoom_rects:
+		if String(b.id) == "zoom_in":
 			bpos = (b.rect as Rect2).get_center()
 	var be := InputEventMouseButton.new()
 	be.button_index = MOUSE_BUTTON_LEFT
 	be.pressed = true
 	be.position = bpos
+	be.global_position = bpos
 	Input.parse_input_event(be)
 	await process_frame
-	print("[4] click 4x: speed=", main.sim.speed)
+	var be_up := be.duplicate() as InputEventMouseButton
+	be_up.pressed = false
+	Input.parse_input_event(be_up)
+	await process_frame
+	await process_frame
+	print("[4] click zoom_in: zoom=", snappedf(main.zoom, 0.01), " speed=", main.sim.speed)
 	print("INPUT DONE")
 	quit()

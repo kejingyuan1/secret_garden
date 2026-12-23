@@ -1,10 +1,10 @@
 extends Control
-## 左侧信息面板（HUD）：周数、季节进度、金币/爱心/分数、每周集市订单、下一步提示、速度按钮、
-## 种子清单（含价格）、村舍商店（升级）、日志，以及胜负结算弹层。
-## 界面全部中文；字体使用内嵌的开源 Noto Sans SC（OFL 许可，见 assets/fonts/）。
+## 左侧信息面板（HUD）：周数、季节进度、金币/爱心/分数、每周集市订单、背包/仓库、
+## 种子清单、村舍商店、日志；右下角缩放控件；确认弹框与胜负结算弹层。
+## 正式版不含加速/跳天等开发者面板；界面全部中文，内嵌开源 Noto Sans SC（OFL 许可）。
 
 const CN_FONT := preload("res://assets/fonts/NotoSansSC-Regular.otf")
-const PANEL := Rect2(18.0, 22.0, 372.0, 924.0)
+const PANEL := Rect2(18.0, 18.0, 372.0, 1044.0)
 const PAD_L := 42.0
 const PAD_R := 366.0
 const CONTENT_W := 324.0
@@ -15,52 +15,63 @@ const SEASON_COLORS := {
 	"Winter": Color("#8fd0f0"),
 }
 const SEASON_CN := {"Spring": "春", "Summer": "夏", "Autumn": "秋", "Winter": "冬"}
-const ROWS_TOP := 460.0
-const ROW_H := 33.0
-const ROW_BOX_H := 31.0
-const SHOP_TOP := 728.0
-const SHOP_H := 44.0
-const SHOP_GAP := 8.0
+const BAG_TOP := 420.0
+const BAG_ROW_H := 36.0
+const ROWS_TOP := 608.0
+const ROW_H := 30.0
+const ROW_BOX_H := 28.0
+const SHOP_TOP := 862.0
+const SHOP_H := 42.0
+const SHOP_GAP := 6.0
 const OV_BOX := Rect2(738.0, 250.0, 800.0, 470.0)
 const OV_BTN_Y := 632.0
+const DLG_BOX := Rect2(680.0, 330.0, 760.0, 300.0)
+const ZOOM_BOX := Rect2(1580.0, 916.0, 300.0, 128.0)
 
 var main
 var sim
 var font: Font
-var btn_rects: Array = []
 var crop_rects: Array = []
 var shop_rects: Array = []
+var order_rects: Array = []
+var bag_rects: Array = []
+var zoom_rects: Array = []
+var dialog: Dictionary = {}
 
 
 func _ready() -> void:
 	font = CN_FONT
-	_build_buttons()
+	_build_rects()
 
 
 func _process(_delta: float) -> void:
-	# HUD 每帧按 sim 最新状态重绘，否则金币/周数/订单会变成"贴上去的字"
+	# HUD 每帧按 sim 最新状态重绘，否则金币/周数/订单/背包会变成"贴上去的字"
 	if sim != null:
 		queue_redraw()
 
 
-func _build_buttons() -> void:
-	btn_rects.clear()
-	var ids := ["pause", "1x", "2x", "4x", "next"]
-	var labels := ["暂停", "1x", "2x", "4x", "跳一天"]
-	var gap := 6.0
-	var bw: float = (CONTENT_W - gap * 4.0) / 5.0
-	for i in 5:
-		btn_rects.append({
-			"rect": Rect2(PAD_L + float(i) * (bw + gap), 374.0, bw, 42.0),
-			"id": ids[i],
-			"label": labels[i],
-		})
+func _build_rects() -> void:
 	shop_rects.clear()
 	var sids := ["can", "greenhouse"]
 	for i in 2:
 		shop_rects.append({
 			"rect": Rect2(PAD_L, SHOP_TOP + float(i) * (SHOP_H + SHOP_GAP), CONTENT_W, SHOP_H),
 			"id": sids[i],
+		})
+	order_rects.clear()
+	for k in 2:
+		order_rects.append({
+			"rect": Rect2(PAD_L, 246.0 + float(k) * 56.0, CONTENT_W, 50.0),
+			"idx": k,
+		})
+	zoom_rects.clear()
+	var zids := ["zoom_out", "zoom_reset", "zoom_in"]
+	var zlabels := ["－", "复位", "＋"]
+	for i in 3:
+		zoom_rects.append({
+			"rect": Rect2(1600.0 + float(i) * 90.0, 948.0, 76.0, 62.0),
+			"id": zids[i],
+			"label": zlabels[i],
 		})
 
 
@@ -69,8 +80,8 @@ func _ensure_layout() -> void:
 		return
 	if font == null:
 		font = CN_FONT
-	if btn_rects.is_empty():
-		_build_buttons()
+	if shop_rects.is_empty() or zoom_rects.is_empty():
+		_build_rects()
 	if crop_rects.size() != (sim.CROPS as Array).size():
 		crop_rects.clear()
 		for i in (sim.CROPS as Array).size():
@@ -78,12 +89,23 @@ func _ensure_layout() -> void:
 				"rect": Rect2(30.0, ROWS_TOP + float(i) * ROW_H, 352.0, ROW_BOX_H),
 				"idx": i,
 			})
+	# 背包行按当前库存重建
+	bag_rects.clear()
+	var items: Array = sim.bag_items()
+	for i in mini(items.size(), 4):
+		var y: float = BAG_TOP + float(i) * BAG_ROW_H
+		bag_rects.append({
+			"rect": Rect2(30.0, y, 352.0, 32.0),
+			"id": String(items[i].id),
+			"deliver": Rect2(232.0, y + 3.0, 62.0, 26.0),
+			"sell": Rect2(300.0, y + 3.0, 62.0, 26.0),
+		})
 
 
-func hit_button(pos: Vector2) -> String:
-	if btn_rects.is_empty():
-		_build_buttons()
-	for b in btn_rects:
+func hit_zoom(pos: Vector2) -> String:
+	if zoom_rects.is_empty():
+		_build_rects()
+	for b in zoom_rects:
 		if (b.rect as Rect2).has_point(pos):
 			return String(b.id)
 	return ""
@@ -99,10 +121,60 @@ func hit_crop(pos: Vector2) -> int:
 
 func hit_shop(pos: Vector2) -> String:
 	if shop_rects.is_empty():
-		_build_buttons()
+		_build_rects()
 	for s in shop_rects:
 		if (s.rect as Rect2).has_point(pos):
 			return String(s.id)
+	return ""
+
+
+func hit_order(pos: Vector2) -> int:
+	if order_rects.is_empty():
+		_build_rects()
+	for o in order_rects:
+		if (o.rect as Rect2).has_point(pos):
+			return int(o.idx)
+	return -1
+
+
+func hit_bag(pos: Vector2) -> Dictionary:
+	_ensure_layout()
+	for b in bag_rects:
+		if (b.deliver as Rect2).has_point(pos):
+			return {"id": String(b.id), "action": "deliver"}
+		if (b.sell as Rect2).has_point(pos):
+			return {"id": String(b.id), "action": "sell"}
+	return {}
+
+
+func show_dialog(title: String, body: String, buttons: Array) -> void:
+	## buttons: [{"id": "...", "label": "..."}]
+	var out: Array = []
+	var n: int = buttons.size()
+	var bw: float = 240.0
+	var gap: float = 32.0
+	var total: float = float(n) * bw + float(max(0, n - 1)) * gap
+	var x0: float = DLG_BOX.position.x + (DLG_BOX.size.x - total) * 0.5
+	for i in n:
+		var b: Dictionary = buttons[i]
+		out.append({
+			"id": String(b.id),
+			"label": String(b.label),
+			"rect": Rect2(x0 + float(i) * (bw + gap), DLG_BOX.position.y + 196.0, bw, 62.0),
+		})
+	dialog = {"title": title, "body": body, "buttons": out}
+
+
+func hide_dialog() -> void:
+	dialog = {}
+
+
+func hit_dialog(pos: Vector2) -> String:
+	if dialog.is_empty():
+		return ""
+	for b in (dialog.get("buttons", []) as Array):
+		if (b.rect as Rect2).has_point(pos):
+			return String(b.id)
 	return ""
 
 
@@ -133,31 +205,25 @@ func _draw() -> void:
 		return
 	_ensure_layout()
 
-	# 面板底与边框
 	draw_rect(PANEL, Color(0.075, 0.105, 0.085, 0.94))
 	draw_rect(PANEL, Color("#2d3d31"), false, 2.0)
 	draw_rect(Rect2(PANEL.position, Vector2(6.0, PANEL.size.y)), Color("#3d5a43"))
 
-	# 标题
-	_text(PAD_L, 54.0, "秘密花园", 26, Color("#e8f4da"))
-
-	# 周数 / 年份 / 季节
-	_text(PAD_L - 2.0, 104.0, "第 %d 周" % sim.week_number(), 48, Color("#ffffff"))
+	_text(PAD_L, 50.0, "秘密花园", 26, Color("#e8f4da"))
+	_text(PAD_L - 2.0, 100.0, "第 %d 周" % sim.week_number(), 48, Color("#ffffff"))
 	var season: String = sim.season_name()
 	var scol: Color = SEASON_COLORS[season]
 	_text_right(PAD_R, 62.0, "第 %d 年" % sim.year(), 17, Color("#b9cbb8"))
 	_text_right(PAD_R, 100.0, String(SEASON_CN[season]), 24, scol)
 
-	# 季节进度条
-	var bar := Rect2(PAD_L, 142.0, CONTENT_W, 12.0)
+	var bar := Rect2(PAD_L, 138.0, CONTENT_W, 12.0)
 	draw_rect(bar, Color("#0d1510"))
 	draw_rect(Rect2(bar.position, Vector2(CONTENT_W * sim.season_progress(), 12.0)), scol)
 	for k in 2:
-		draw_rect(Rect2(PAD_L + CONTENT_W * float(k + 1) / 3.0 - 1.0, 142.0, 2.0, 12.0), Color(0, 0, 0, 0.45))
+		draw_rect(Rect2(PAD_L + CONTENT_W * float(k + 1) / 3.0 - 1.0, 138.0, 2.0, 12.0), Color(0, 0, 0, 0.45))
 	draw_rect(bar, Color("#3a5242"), false, 2.0)
-	_text(PAD_L, 172.0, "第 %d/%d 天  ·  离收单还有 %d 天" % [int(sim.season_day()) + 1, sim.DAYS_PER_SEASON, sim.week_days_left()], 14, Color("#9db3a2"))
+	_text(PAD_L, 168.0, "第 %d/%d 天  ·  离收单还有 %d 天" % [int(sim.season_day()) + 1, sim.DAYS_PER_SEASON, sim.week_days_left()], 14, Color("#9db3a2"))
 
-	# 金币 / 爱心 / 分数
 	draw_circle(Vector2(PAD_L + 9.0, 197.0), 9.0, Color("#b8842a"))
 	draw_circle(Vector2(PAD_L + 9.0, 197.0), 7.0, Color("#f2c24a"))
 	draw_circle(Vector2(PAD_L + 6.5, 194.5), 2.0, Color("#fff0b8"))
@@ -168,43 +234,34 @@ func _draw() -> void:
 		_text(PAD_L + 124.0 + float(k) * 23.0, 204.0, "♥", 19, hc)
 	_text_right(PAD_R, 204.0, "分数 %d" % sim.score, 15, Color("#b9cbb8"))
 
-	# 订单区
-	draw_rect(Rect2(PAD_L, 216.0, CONTENT_W, 2.0), Color("#2c4033"))
-	_text(PAD_L, 236.0, "集市订单", 16, Color("#9fc4a8"))
+	draw_rect(Rect2(PAD_L, 214.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 234.0, "集市订单", 16, Color("#9fc4a8"))
 	if not (sim.orders as Array).is_empty():
-		_text_right(PAD_R, 236.0, "还有 %d 天收单" % sim.week_days_left(), 13, Color("#6f8a76"))
+		_text_right(PAD_R, 234.0, "还有 %d 天收单" % sim.week_days_left(), 13, Color("#6f8a76"))
 	_draw_orders()
-
-	# 下一步提示
 	_text(PAD_L, 368.0, sim.next_hint(), 16, Color("#ffe08a"))
 
-	# 速度按钮
-	_draw_buttons()
+	draw_rect(Rect2(PAD_L, 386.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 406.0, "背包 / 仓库", 16, Color("#9fc4a8"))
+	_text_right(PAD_R, 406.0, "点订单交付 · 点卖出换钱", 12, Color("#5f7568"))
+	_draw_bag()
 
-	draw_rect(Rect2(PAD_L, 424.0, CONTENT_W, 2.0), Color("#2c4033"))
-
-	# 种子清单
-	_text(PAD_L, 446.0, "种子", 16, Color("#9fc4a8"))
-	_text_right(PAD_R, 446.0, "点击选择 · 单价", 12, Color("#5f7568"))
+	draw_rect(Rect2(PAD_L, 576.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 596.0, "种子", 16, Color("#9fc4a8"))
+	_text_right(PAD_R, 596.0, "点击选择 · 单价", 12, Color("#5f7568"))
 	_draw_crop_rows()
 
-	draw_rect(Rect2(PAD_L, 696.0, CONTENT_W, 2.0), Color("#2c4033"))
-
-	# 村舍商店
-	_text(PAD_L, 718.0, "村舍商店", 16, Color("#9fc4a8"))
+	draw_rect(Rect2(PAD_L, 830.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 850.0, "村舍商店", 16, Color("#9fc4a8"))
 	_draw_shop()
 
-	draw_rect(Rect2(PAD_L, 836.0, CONTENT_W, 2.0), Color("#2c4033"))
-
-	# 日志
-	_text(PAD_L, 854.0, "日志", 14, Color("#7f9a85"))
+	draw_rect(Rect2(PAD_L, 962.0, CONTENT_W, 2.0), Color("#2c4033"))
+	_text(PAD_L, 980.0, "日志", 14, Color("#7f9a85"))
 	_draw_journal()
 
-	# 操作提示
-	_text(PAD_L, 922.0, "点菜地：播种 · 浇水 · 收获", 13, Color("#6f8a76"))
-	_text(PAD_L, 940.0, "点鱼池喂锦鲤 · 点屋门进屋 · 点树摇果", 13, Color("#6f8a76"))
-
+	_draw_zoom_box()
 	_draw_overlay()
+	_draw_dialog()
 
 
 func _order_title(o: Dictionary) -> String:
@@ -234,7 +291,7 @@ func _draw_orders() -> void:
 			_text(PAD_L, 272.0, "冬季休耕，本周没有集市订单。", 15, Color("#7f9488"))
 		return
 	for k in 2:
-		var r := Rect2(PAD_L, 248.0 + float(k) * 56.0, CONTENT_W, 50.0)
+		var r: Rect2 = order_rects[k].rect
 		if k >= orders.size():
 			continue
 		var o: Dictionary = orders[k]
@@ -247,27 +304,30 @@ func _draw_orders() -> void:
 		_text(r.position.x + 12.0, r.position.y + 41.0, _order_progress(o), 14, Color("#8fdc5a") if done else Color("#ffd24a"))
 
 
-func _draw_buttons() -> void:
-	for b in btn_rects:
+func _draw_bag() -> void:
+	var items: Array = sim.bag_items()
+	if items.is_empty():
+		_text(PAD_L, 450.0, "背包空空的，去菜地收获吧。", 14, Color("#7f9488"))
+		return
+	for i in mini(items.size(), 4):
+		var b: Dictionary = bag_rects[i]
+		var it: Dictionary = items[i]
 		var r: Rect2 = b.rect
-		var id: String = b.id
-		var active := false
-		var sp: float = sim.speed
-		if id == "pause":
-			active = sp <= 0.0
-		elif id == "1x":
-			active = is_equal_approx(sp, 1.0)
-		elif id == "2x":
-			active = is_equal_approx(sp, 2.0)
-		elif id == "4x":
-			active = is_equal_approx(sp, 4.0)
-		var bg := Color("#3f804d") if active else Color("#1b2a20")
-		if id == "next" and not active:
-			bg = Color("#2a3b2e")
-		draw_rect(r, bg)
-		draw_rect(r, Color("#54705b") if active else Color("#33493a"), false, 2.0)
-		var sz: int = 16 if id == "pause" or id == "next" else 18
-		_center_text(r, String(b.label), sz, Color("#ffffff") if active else Color("#c8d8cc"))
+		draw_rect(r, Color("#17271d"))
+		draw_rect(r, Color("#2c4436"), false, 1.0)
+		var col: Color = Color(String(sim._crop_by_id(String(it.id)).color))
+		draw_rect(Rect2(r.position.x + 10.0, r.position.y + 8.0, 15.0, 15.0), col)
+		draw_rect(Rect2(r.position.x + 10.0, r.position.y + 8.0, 15.0, 15.0), Color("#18241c"), false, 2.0)
+		_text(r.position.x + 32.0, r.position.y + 22.0, "%s ×%d" % [String(it.name), int(it.count)], 16, Color("#ffffff"))
+		var dr: Rect2 = b.deliver
+		var wanted: bool = bool(it.wanted)
+		draw_rect(dr, Color("#2f6a40") if wanted else Color("#1d3024"))
+		draw_rect(dr, Color("#5ba46c") if wanted else Color("#364d3c"), false, 1.0)
+		_center_text(dr, "交付", 14, Color("#ffffff") if wanted else Color("#728b79"))
+		var sr: Rect2 = b.sell
+		draw_rect(sr, Color("#5a4a22"))
+		draw_rect(sr, Color("#8a7137"), false, 1.0)
+		_center_text(sr, "卖出", 14, Color("#ffe9a8"))
 
 
 func _draw_crop_rows() -> void:
@@ -279,16 +339,13 @@ func _draw_crop_rows() -> void:
 		if sim.selected_crop == i:
 			draw_rect(Rect2(30.0, y, 352.0, ROW_BOX_H), Color("#264631"))
 			draw_rect(Rect2(30.0, y, 4.0, ROW_BOX_H), Color("#8fdc5a"))
-		# 色块
-		var sw := Rect2(46.0, y + 8.0, 15.0, 15.0)
+		var sw := Rect2(46.0, y + 6.0, 15.0, 15.0)
 		draw_rect(sw, Color(String(c.color)))
 		draw_rect(sw, Color("#18241c"), false, 2.0)
 		if not in_season:
 			draw_rect(sw, Color(0.08, 0.11, 0.09, 0.55))
-		# 名称
 		var name_col := Color("#ffffff") if in_season else Color("#7f8f85")
-		_text(70.0, y + 22.0, String(c.name), 17, name_col)
-		# 右侧：单价 + 田间状态
+		_text(70.0, y + 20.0, String(c.name), 16, name_col)
 		var counts: Dictionary = sim.crop_counts(i)
 		var right := "%d 金" % int(c.seed)
 		var rcol := Color("#d8c48a") if in_season else Color("#6f8076")
@@ -298,7 +355,7 @@ func _draw_crop_rows() -> void:
 		elif int(counts.growing) > 0:
 			right += " · ×%d" % int(counts.growing)
 			rcol = Color("#8fdc5a") if in_season else Color("#6f8076")
-		_text_right(PAD_R, y + 22.0, right, 14, rcol)
+		_text_right(PAD_R, y + 20.0, right, 13, rcol)
 		y += ROW_H
 
 
@@ -312,25 +369,53 @@ func _draw_shop() -> void:
 		var note: String = "每天自动浇水" if which == "can" else "过季也能种"
 		draw_rect(r, Color("#182b1f") if owned else Color("#1b2a20"))
 		draw_rect(r, Color("#3f6b4a") if owned else Color("#44584a"), false, 2.0)
-		_text(r.position.x + 12.0, r.position.y + 28.0, title, 17, Color("#9fc4a8") if owned else Color("#ffffff"))
-		_text(r.position.x + 118.0, r.position.y + 27.0, note, 12, Color("#6f8f78") if owned else Color("#8aa892"))
+		_text(r.position.x + 12.0, r.position.y + 27.0, title, 17, Color("#9fc4a8") if owned else Color("#ffffff"))
+		_text(r.position.x + 118.0, r.position.y + 26.0, note, 12, Color("#6f8f78") if owned else Color("#8aa892"))
 		if owned:
-			_text_right(r.end.x - 10.0, r.end.y - 14.0, "已购买", 14, Color("#8fdc5a"))
+			_text_right(r.end.x - 10.0, r.end.y - 13.0, "已购买", 14, Color("#8fdc5a"))
 		else:
 			var col := Color("#ffe08a") if sim.coins >= cost else Color("#8a7a55")
-			_text_right(r.end.x - 10.0, r.position.y + 28.0, "%d 金" % cost, 16, col)
+			_text_right(r.end.x - 10.0, r.position.y + 27.0, "%d 金" % cost, 16, col)
 
 
 func _draw_journal() -> void:
 	var lines: Array = sim.log_lines
-	var ly := 874.0
+	var ly := 1000.0
 	if lines.is_empty():
 		_text(PAD_L, ly, "还没有记录，去菜地看看吧。", 13, Color("#7f9488"))
 		return
 	var start: int = max(0, lines.size() - 2)
 	for k in range(start, lines.size()):
-		_text(PAD_L, ly, String(lines[k]), 13, Color("#a8c0ad"))
-		ly += 19.0
+		_text(PAD_L, ly, String(lines[k]), 12, Color("#a8c0ad"))
+		ly += 18.0
+
+
+func _draw_zoom_box() -> void:
+	draw_rect(ZOOM_BOX, Color(0.06, 0.09, 0.07, 0.86))
+	draw_rect(ZOOM_BOX, Color("#3c5544"), false, 2.0)
+	var z: float = 1.0 if main == null else float(main.zoom)
+	_text(1600.0, 938.0, "画面缩放 · ×%.1f" % z, 15, Color("#c8dcc8"))
+	for b in zoom_rects:
+		var r: Rect2 = b.rect
+		draw_rect(r, Color("#264331"))
+		draw_rect(r, Color("#4b6c55"), false, 2.0)
+		_center_text(r, String(b.label), 24 if String(b.id) != "zoom_reset" else 16, Color("#e8f4da"))
+
+
+func _draw_dialog() -> void:
+	if dialog.is_empty():
+		return
+	draw_rect(Rect2(0.0, 0.0, 1920.0, 1080.0), Color(0.02, 0.03, 0.025, 0.52))
+	draw_rect(Rect2(DLG_BOX.position + Vector2(8.0, 10.0), DLG_BOX.size), Color(0, 0, 0, 0.35))
+	draw_rect(DLG_BOX, Color("#14241b"))
+	draw_rect(DLG_BOX, Color("#c9a24a"), false, 4.0)
+	_centered_in(DLG_BOX, String(dialog.title), 34, DLG_BOX.position.y + 82.0, Color("#ffe08a"))
+	_centered_in(DLG_BOX, String(dialog.body), 20, DLG_BOX.position.y + 136.0, Color("#d6e4d2"))
+	for b in (dialog.buttons as Array):
+		var r: Rect2 = b.rect
+		draw_rect(r, Color("#3f804d") if String(b.id) == "enter" or String(b.id) == "yes" else Color("#243c2c"))
+		draw_rect(r, Color("#6fa97c") if String(b.id) == "enter" or String(b.id) == "yes" else Color("#4f6e58"), false, 2.0)
+		_center_text(r, String(b.label), 22, Color("#ffffff"))
 
 
 func _draw_overlay() -> void:
