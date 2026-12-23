@@ -7,6 +7,17 @@ const TEX_SUMMER := preload("res://assets/art/garden_summer.png")
 const TEX_AUTUMN := preload("res://assets/art/garden_autumn.png")
 const TEX_WINTER := preload("res://assets/art/garden_winter.png")
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
+const TEX_FARMER := preload("res://assets/sprites/farmer.png")
+const TEX_KOI := preload("res://assets/sprites/koi.png")
+const TEX_SPROUT := preload("res://assets/sprites/sprout.png")
+const TEX_GROWING := preload("res://assets/sprites/growing.png")
+const TEX_CROP_TOMATO := preload("res://assets/sprites/tomato.png")
+const TEX_CROP_CARROT := preload("res://assets/sprites/carrot.png")
+const TEX_CROP_SQUASH := preload("res://assets/sprites/squash.png")
+const TEX_CROP_SPINACH := preload("res://assets/sprites/spinach.png")
+const TEX_CROP_PUMPKIN := preload("res://assets/sprites/pumpkin.png")
+const TEX_CROP_ONION := preload("res://assets/sprites/onion.png")
+const TEX_CROP_BEETROOT := preload("res://assets/sprites/beetroot.png")
 
 const GARDEN := Rect2(392.0, 42.0, 1492.0, 995.0)
 const PLOT_COUNT := 9
@@ -39,6 +50,7 @@ const INSIDE_DOOR_RECT := Rect2(468.0, 440.0, 190.0, 480.0)
 const INSIDE_STAND := Vector2(712.0, 900.0)
 
 const PLAYER_START := Vector2(1140.0, 888.0)
+const CN_FONT := preload("res://assets/fonts/NotoSansSC-Regular.otf")
 const MAX_PARTICLES := 200
 const PX := 3.0
 
@@ -55,6 +67,7 @@ var feed_pos := Vector2(-1.0, -1.0)
 var feed_timer: float = 0.0
 var fruits: Array = []
 var fruit_timer: float = 7.0
+var float_texts: Array = []
 
 # 角色与进出屋状态机
 var mode: String = "outside"
@@ -116,6 +129,14 @@ func _process(delta: float) -> void:
 	_update_player(delta)
 	_update_particles(delta)
 	_update_fade(delta)
+	# 浮字：上飘并淡出
+	var ft_keep: Array = []
+	for ft in float_texts:
+		ft.life = float(ft.life) - delta
+		ft.pos = (ft.pos as Vector2) + Vector2(0.0, -30.0) * delta
+		if float(ft.life) > 0.0:
+			ft_keep.append(ft)
+	float_texts = ft_keep
 	if feed_timer > 0.0:
 		feed_timer -= delta
 		if feed_timer <= 0.0:
@@ -244,7 +265,7 @@ func collect_fruit(idx: int) -> String:
 	var col: Color = fr.col
 	fruits.remove_at(idx)
 	_spawn_particle_at("ripple", fr.pos)
-	return "Apple" if col.r > 0.85 and col.g < 0.45 else "Pear"
+	return "苹果" if col.r > 0.85 and col.g < 0.45 else "梨"
 
 
 # ------------------------------------------------------------------ 角色与进出屋
@@ -255,6 +276,52 @@ func door_hit(pos: Vector2) -> bool:
 
 func inside_door_hit(pos: Vector2) -> bool:
 	return mode == "inside" and INSIDE_DOOR_RECT.has_point(pos)
+
+
+func tree_hit(pos: Vector2) -> bool:
+	if mode != "outside":
+		return false
+	var dx: float = (pos.x - CANOPY_CX) / CANOPY_RX
+	var dy: float = (pos.y - CANOPY_CY) / (CANOPY_RY + 16.0)
+	return dx * dx + dy * dy <= 1.0
+
+
+func shake_tree() -> String:
+	## 摇树：花瓣/落叶/雪花炸开，夏秋顺带掉一个果子
+	var season: String = _dominant_season()
+	var burst_kind: String = "petal"
+	if season == "Winter":
+		burst_kind = "snow"
+	elif season != "Spring":
+		burst_kind = "leaf"
+	for k in 14:
+		_spawn_particle_at(burst_kind, Vector2(CANOPY_CX + rng.randf_range(-CANOPY_RX * 0.8, CANOPY_RX * 0.8), CANOPY_CY + rng.randf_range(-CANOPY_RY * 0.7, CANOPY_RY * 0.6)))
+	if season == "Summer" or season == "Autumn":
+		_spawn_one_fruit(season)
+		return "摇了摇树，掉下一颗果子！"
+	if season == "Winter":
+		return "光秃的树枝上落下雪花。"
+	return "花瓣随风飘落。"
+
+
+func _spawn_one_fruit(season: String) -> void:
+	if fruits.size() >= 6:
+		fruits.pop_front()
+	fruits.append({
+		"pos": Vector2(rng.randf_range(CANOPY_CX - CANOPY_RX * 0.62, CANOPY_CX + CANOPY_RX * 0.62), rng.randf_range(222.0, 288.0)),
+		"vy": rng.randf_range(0.0, 40.0),
+		"landed": false,
+		"land_y": rng.randf_range(378.0, 445.0),
+		"t": 32.0,
+		"col": Color("#e0483a") if season == "Summer" else Color("#e8a03a"),
+		"r": 12.0,
+	})
+
+
+func spawn_float_text(pos: Vector2, text: String, col := Color("#ffe08a")) -> void:
+	if text == "":
+		return
+	float_texts.append({"pos": pos, "text": text, "col": col, "life": 1.7})
 
 
 func go_to_door() -> bool:
@@ -641,6 +708,7 @@ func _draw() -> void:
 		_draw_inside()
 	else:
 		_draw_outside()
+	_draw_float_texts()
 	if fade > 0.0:
 		draw_rect(GARDEN, Color(0.05, 0.065, 0.055, fade))
 	draw_rect(GARDEN, Color("#1f2f24"), false, 8.0)
@@ -680,17 +748,31 @@ func _draw_inside() -> void:
 	var pulse: float = 0.35 + 0.25 * sin(t * 2.4)
 	draw_rect(Rect2(478.0, 452.0, 178.0, 456.0), Color(1.0, 0.9, 0.55, pulse * 0.35), false, 4.0)
 	# 室内文案
-	var f: Font = ThemeDB.fallback_font
+	var f: Font = CN_FONT
 	var box := Rect2(770.0, 926.0, 760.0, 78.0)
 	draw_rect(box, Color(0.07, 0.09, 0.075, 0.78))
 	draw_rect(box, Color("#3c5544"), false, 2.0)
-	_text_centered(f, "Cozy cottage  -  interior decorating & play coming soon", 24, 964.0, box, Color("#f4e8c8"))
-	_text_centered(f, "Tap the wooden door to go back to the garden", 17, 990.0, box, Color("#a9c4b0"))
+	_text_centered(f, "温馨小屋 —— 室内装修与玩法后续扩展", 24, 964.0, box, Color("#f4e8c8"))
+	_text_centered(f, "点左侧木门回到花园", 17, 990.0, box, Color("#a9c4b0"))
 
 
 func _text_centered(f: Font, text: String, size: int, baseline: float, box: Rect2, col: Color) -> void:
 	var w: float = f.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, size).x
 	draw_string(f, Vector2(box.position.x + (box.size.x - w) * 0.5, baseline), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, col)
+
+
+func _draw_float_texts() -> void:
+	if float_texts.is_empty():
+		return
+	var f: Font = CN_FONT
+	for ft in float_texts:
+		var pos: Vector2 = ft.pos
+		var col: Color = ft.col
+		var a: float = clampf(float(ft.life), 0.0, 1.0)
+		var txt: String = ft.text
+		var w: float = f.get_string_size(txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24).x
+		draw_string(f, Vector2(pos.x - w * 0.5 + 2.0, pos.y + 2.0), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(0, 0, 0, 0.7 * a))
+		draw_string(f, Vector2(pos.x - w * 0.5, pos.y), txt, HORIZONTAL_ALIGNMENT_LEFT, -1, 24, Color(col.r, col.g, col.b, a))
 
 
 # ------------------------------------------------------------------ 锦鲤
@@ -703,26 +785,14 @@ func _draw_fish() -> void:
 		var ang: float = f.ang
 		var col: Color = f.col
 		var sz: float = f.size
-		# 水下阴影
-		draw_set_transform(pos + Vector2(3.0, 5.0), ang, Vector2(1.0, 0.5))
-		_px_circle(Vector2.ZERO, sz * 0.9, Color(0.05, 0.15, 0.25, 0.25))
-		draw_set_transform(pos, ang, Vector2(1.0, 0.62))
-		var wag: float = sin(float(f.phase)) * 5.0
-		# 尾巴：两条粗线组成分叉鳍（不用多边形，避免三角剖分原生崩溃）
-		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, -sz * 0.8 + wag), col.darkened(0.5), sz * 0.62)
-		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, sz * 0.8 + wag), col.darkened(0.5), sz * 0.62)
-		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, -sz * 0.8 + wag), col, sz * 0.36)
-		draw_line(Vector2(-sz * 0.5, 0.0), Vector2(-sz * 1.8, sz * 0.8 + wag), col, sz * 0.36)
-		# 身体：深描边 → 底色 → 斑块 → 高光
-		_px_circle(Vector2.ZERO, sz + 3.0, col.darkened(0.6), 3.0)
-		_px_ellipse(Vector2.ZERO, sz, sz * 0.78, col, 3.0)
-		if col.r > 0.85 and col.g > 0.8:
-			_px_circle(Vector2(-sz * 0.25, -sz * 0.05), sz * 0.46, Color("#f2703c"), 3.0)
-			_px_circle(Vector2(sz * 0.3, sz * 0.15), sz * 0.3, Color("#f5b53a"), 3.0)
-		else:
-			_px_circle(Vector2(-sz * 0.22, -sz * 0.1), sz * 0.42, col.lightened(0.35), 3.0)
-			_px_circle(Vector2(sz * 0.3, sz * 0.2), sz * 0.3, col.darkened(0.2), 3.0)
-		draw_rect(Rect2(sz * 0.52, -sz * 0.38, 4.0, 4.0), Color("#141414"))
+		var size: float = sz * 3.2
+		# 影子
+		_px_ellipse(pos + Vector2(2.0, 4.0), size * 0.34, size * 0.13, Color(0.03, 0.12, 0.20, 0.20), 3.0)
+		# 锦鲤贴图：鱼头朝右上，旋转 ang + PI/4 对齐游动方向；纵向微缩放模拟摆尾
+		var squash: float = 1.0 + 0.05 * sin(float(f.phase))
+		draw_set_transform(pos, ang + PI * 0.25, Vector2(1.0, squash))
+		var tint := Color(col.r, col.g, col.b, 0.96)
+		draw_texture_rect(TEX_KOI, Rect2(-size * 0.5, -size * 0.5, size, size), false, tint)
 		draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 	# 投喂点金色提示
 	if feed_timer > 0.0 and feed_pos.x > 0.0:
@@ -776,76 +846,49 @@ func _draw_plots() -> void:
 			draw_rect(soil.grow(7.0), Color(1.0, 1.0, 1.0, 0.85), false, 4.0)
 
 
+func _crop_texture(cid: String) -> Texture2D:
+	match cid:
+		"tomato":
+			return TEX_CROP_TOMATO
+		"carrot":
+			return TEX_CROP_CARROT
+		"squash":
+			return TEX_CROP_SQUASH
+		"spinach":
+			return TEX_CROP_SPINACH
+		"pumpkin":
+			return TEX_CROP_PUMPKIN
+		"onion":
+			return TEX_CROP_ONION
+		_:
+			return TEX_CROP_BEETROOT
+
+
 func _draw_crop(crop: Dictionary, g: float, base: Vector2, sway: float, alpha: float, watered: bool) -> void:
-	var leaf := Color(String(crop.leaf))
-	var fruit := Color(String(crop.color))
-	var shape: String = String(crop.shape)
+	## 高质量 AI 像素作物贴图：幼苗/生长共用贴图 + 每种作物独立成熟贴图，随风轻摆
 	var cid: String = String(crop.id)
-	var s: float = 0.55 + 0.45 * clampf(g, 0.0, 1.0)
-	var ripe: bool = g >= 1.0
-	var top := base + Vector2(sway, 0.0)
+	var tex: Texture2D
+	var h: float
 	if g < 0.16:
-		# 幼苗：小茎 + 两片小叶
-		_px_ellipse(base + Vector2(-12.0, -26.0), 12.0, 12.0, _a(leaf.darkened(0.45), alpha))
-		_px_ellipse(base + Vector2(12.0, -30.0), 12.0, 12.0, _a(leaf.darkened(0.45), alpha))
-		draw_rect(Rect2(base.x - 2.0, base.y - 24.0, 4.0, 24.0), _a(leaf.darkened(0.35), alpha))
-		_px_ellipse(base + Vector2(-12.0, -26.0), 8.0, 8.0, _a(leaf, alpha))
-		_px_ellipse(base + Vector2(12.0, -30.0), 8.0, 8.0, _a(leaf.lightened(0.2), alpha))
-		return
-	# 主茎
-	draw_rect(Rect2(base.x - 2.0 + sway * 0.25, base.y - 36.0 * s, 4.0, 36.0 * s), _a(leaf.darkened(0.36), alpha))
-	if shape == "vine":
-		_px_leaf_cluster(top + Vector2(-30.0 * s, -28.0 * s), 22.0 * s, leaf, alpha)
-		_px_leaf_cluster(top + Vector2(30.0 * s, -28.0 * s), 22.0 * s, leaf.darkened(0.05), alpha)
-		_px_leaf_cluster(top + Vector2(0.0, -60.0 * s), 32.0 * s, leaf.lightened(0.05), alpha)
-		if ripe:
-			if cid == "tomato":
-				for k in 3:
-					var o: Vector2 = [Vector2(-27.0, -26.0), Vector2(26.0, -34.0), Vector2(2.0, -11.0)][k]
-					_draw_fruit_round(top + o * s, 14.0 * s, fruit, alpha)
-			elif cid == "squash":
-				_draw_fruit_oval(top + Vector2(0.0, -18.0 * s), 23.0 * s, 32.0 * s, fruit, alpha)
-				draw_rect(Rect2(top.x - 4.0, top.y - 58.0 * s, 8.0, 14.0), _a(Color("#5c7a34"), alpha))
-			else:
-				_draw_fruit_pumpkin(top + Vector2(0.0, -24.0 * s), 34.0 * s, 26.0 * s, fruit, alpha)
-		elif g > 0.55 and cid != "pumpkin":
-			_draw_px_blossom(top + Vector2(-22.0 * s, -66.0 * s), 8.0, alpha)
-			_draw_px_blossom(top + Vector2(26.0 * s, -56.0 * s), 8.0, alpha)
-	elif shape == "root":
-		# 顶部叶丛：粗叶脉向上散开
-		for k in 5:
-			var f: float = float(k) - 2.0
-			var tip := top + Vector2(f * 15.0 * s, -(46.0 + (8.0 if k % 2 == 0 else 0.0)) * s)
-			draw_line(base + Vector2(f * 6.0, -20.0), tip, _a(leaf.darkened(0.42), alpha), 10.0 * s)
-			draw_line(base + Vector2(f * 6.0, -20.0), tip, _a(leaf if k % 2 == 0 else leaf.lightened(0.14), alpha), 6.0 * s)
-		if ripe:
-			if cid == "carrot":
-				_draw_fruit_carrot(base + Vector2(0.0, 0.0), 26.0 * s, fruit, alpha)
-			elif cid == "onion":
-				_draw_fruit_onion(base + Vector2(0.0, -8.0), 23.0 * s, fruit, alpha)
-			else:
-				_draw_fruit_beet(base + Vector2(0.0, -6.0), 21.0 * s, fruit, alpha)
+		tex = TEX_SPROUT
+		h = 22.0 + g * 30.0
+	elif g < 1.0:
+		tex = TEX_GROWING
+		h = 44.0 + g * 46.0
 	else:
-		# 莲座叶菜
-		for k in 7:
-			var ang: float = TAU * float(k) / 7.0 + 0.35
-			var lp: Vector2 = top + Vector2(cos(ang) * 30.0 * s, -36.0 * s + sin(ang) * 19.0 * s)
-			_px_leaf_cluster(lp, 18.0 * s, leaf.lightened(0.05 * float(k % 2)), alpha)
-		_px_leaf_cluster(top + Vector2(0.0, -42.0 * s), 21.0 * s, leaf.lightened(0.08), alpha)
-		if ripe:
-			_draw_px_blossom(top + Vector2(-26.0 * s, -66.0 * s), 7.5, alpha)
-			_draw_px_blossom(top + Vector2(28.0 * s, -58.0 * s), 7.5, alpha)
-	# 缺水：整体轻微蒙黄提示（叠在格子里更明显的是水滴）
+		tex = _crop_texture(cid)
+		h = 108.0
+	var w: float = h * float(tex.get_width()) / float(tex.get_height())
+	var lean: float = sway * 0.006
+	var bottom := base + Vector2(0.0, 6.0)
+	# 软阴影
+	_px_ellipse(base + Vector2(0.0, 10.0), w * 0.36, 7.0, Color(0, 0, 0, 0.20 * alpha), 3.0)
+	draw_set_transform(bottom, lean, Vector2.ONE)
+	var tint := Color(1.0, 1.0, 1.0, alpha)
 	if not watered:
-		draw_rect(Rect2(base.x - 44.0, base.y - 92.0 * s, 88.0, 92.0 * s), Color(0.98, 0.86, 0.36, 0.07 * alpha))
-
-
-func _px_leaf_cluster(c: Vector2, r: float, leaf: Color, alpha: float) -> void:
-	var out := Color(leaf.r * 0.30, leaf.g * 0.36, leaf.b * 0.28, alpha)
-	_px_circle(c, r + 5.0, out)
-	_px_circle(c, r, _a(leaf, alpha))
-	_px_circle(c + Vector2(-r * 0.26, -r * 0.30), r * 0.52, _a(leaf.lightened(0.24), alpha))
-	_px_circle(c + Vector2(r * 0.30, r * 0.34), r * 0.42, _a(leaf.darkened(0.20), alpha))
+		tint = Color(1.0, 0.94, 0.78, alpha)
+	draw_texture_rect(tex, Rect2(-w * 0.5, -h, w, h), false, tint)
+	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
 func _draw_fruit_round(c: Vector2, r: float, col: Color, alpha: float) -> void:
@@ -854,57 +897,6 @@ func _draw_fruit_round(c: Vector2, r: float, col: Color, alpha: float) -> void:
 	_px_circle(c + Vector2(-r * 0.30, -r * 0.32), r * 0.42, _a(col.lightened(0.38), alpha))
 	_px_circle(c + Vector2(r * 0.34, r * 0.36), r * 0.38, _a(col.darkened(0.18), alpha))
 	draw_rect(Rect2(c.x - 2.0, c.y - r - 5.0, 4.0, 6.0), _a(Color("#4c6e2c"), alpha))
-
-
-func _draw_fruit_oval(c: Vector2, rx: float, ry: float, col: Color, alpha: float) -> void:
-	_px_ellipse(c, rx + 5.0, ry + 5.0, _a(col.darkened(0.62), alpha))
-	_px_ellipse(c, rx, ry, _a(col, alpha))
-	_px_ellipse(c + Vector2(-rx * 0.28, -ry * 0.30), rx * 0.42, ry * 0.32, _a(col.lightened(0.32), alpha))
-	_px_ellipse(c + Vector2(rx * 0.30, ry * 0.35), rx * 0.40, ry * 0.30, _a(col.darkened(0.16), alpha))
-
-
-func _draw_fruit_pumpkin(c: Vector2, rx: float, ry: float, col: Color, alpha: float) -> void:
-	_draw_fruit_oval(c, rx, ry, col, alpha)
-	draw_rect(Rect2(c.x - rx * 0.45, c.y - ry * 0.7, 4.0, ry * 1.4), _a(col.darkened(0.22), alpha))
-	draw_rect(Rect2(c.x + rx * 0.35, c.y - ry * 0.7, 4.0, ry * 1.4), _a(col.darkened(0.22), alpha))
-	draw_rect(Rect2(c.x - 4.0, c.y - ry - 12.0, 8.0, 14.0), _a(Color("#55732f"), alpha))
-
-
-func _draw_fruit_carrot(c: Vector2, r: float, col: Color, alpha: float) -> void:
-	# 露土的胡萝卜上半截：像素台阶倒三角（描边 → 填色 → 高光），不用多边形
-	var widths := [2.1, 1.7, 1.3, 0.9, 0.5]
-	var rh: float = r * 0.34
-	for k in widths.size():
-		var w0: float = r * float(widths[k]) * 1.12
-		draw_rect(Rect2(c.x - w0, c.y - r * 0.62 + float(k) * rh, w0 * 2.0, rh + 2.0), _a(col.darkened(0.58), alpha))
-	for k in widths.size():
-		var w1: float = r * float(widths[k])
-		draw_rect(Rect2(c.x - w1, c.y - r * 0.62 + float(k) * rh, w1 * 2.0, rh), _a(col, alpha))
-	draw_rect(Rect2(c.x - r * 0.3, c.y - r * 0.42, 4.0, rh * 2.0), _a(col.lightened(0.36), alpha))
-	for k in 2:
-		draw_rect(Rect2(c.x - r * 0.34, c.y - r * 0.30 + float(k) * rh, r * 0.66, 3.0), _a(col.darkened(0.24), alpha))
-
-
-func _draw_fruit_onion(c: Vector2, r: float, col: Color, alpha: float) -> void:
-	_px_circle(c, r + 4.0, _a(Color("#6f5f42"), alpha))
-	_px_circle(c, r, _a(col, alpha))
-	_px_circle(c + Vector2(-r * 0.30, -r * 0.30), r * 0.42, _a(Color(1.0, 1.0, 1.0), alpha))
-	_px_circle(c + Vector2(r * 0.35, r * 0.36), r * 0.40, _a(col.darkened(0.14), alpha))
-	draw_rect(Rect2(c.x - 3.0, c.y - r - 8.0, 6.0, 10.0), _a(Color("#b8a47a"), alpha))
-
-
-func _draw_fruit_beet(c: Vector2, r: float, col: Color, alpha: float) -> void:
-	_px_circle(c, r + 4.0, _a(col.darkened(0.62), alpha))
-	_px_circle(c, r, _a(col, alpha))
-	_px_circle(c + Vector2(-r * 0.30, -r * 0.32), r * 0.38, _a(col.lightened(0.38), alpha))
-	_px_circle(c + Vector2(r * 0.30, r * 0.36), r * 0.40, _a(col.darkened(0.20), alpha))
-	draw_rect(Rect2(c.x - 3.0, c.y - r - 9.0, 6.0, 12.0), _a(col.darkened(0.3), alpha))
-
-
-func _draw_px_blossom(c: Vector2, r: float, alpha: float) -> void:
-	_px_circle(c, r + 3.0, _a(Color("#8a6a20"), alpha))
-	_px_circle(c, r, _a(Color("#ffe066"), alpha))
-	_px_circle(c + Vector2(-r * 0.30, -r * 0.30), r * 0.40, _a(Color("#fff2a8"), alpha))
 
 
 func _draw_dead_plant(base: Vector2) -> void:
@@ -936,9 +928,9 @@ func _draw_door_state() -> void:
 	if DOOR_TAP.has_point(get_viewport().get_mouse_position()) and fade_dir == 0 and not entering:
 		draw_rect(DOOR_RECT.grow(4.0), Color(1.0, 0.92, 0.62, 0.85), false, 3.0)
 		_px_circle(Vector2(DOOR_RECT.position.x - 16.0, DOOR_RECT.position.y + 10.0), 14.0, Color(0.08, 0.11, 0.09, 0.85))
-		var f: Font = ThemeDB.fallback_font
-		var w: float = f.get_string_size("Enter", HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-		draw_string(f, Vector2(DOOR_RECT.position.x - 16.0 - w * 0.5, DOOR_RECT.position.y + 15.0), "Enter", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe9b8"))
+		var f: Font = CN_FONT
+		var w: float = f.get_string_size("进屋", HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
+		draw_string(f, Vector2(DOOR_RECT.position.x - 16.0 - w * 0.5, DOOR_RECT.position.y + 15.0), "进屋", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe9b8"))
 	if door_open <= 0.01:
 		return
 	# 打开的门：在底图木门位置覆盖一个暖光门洞 + 向左下推开的门板
@@ -967,46 +959,16 @@ func _draw_door_state() -> void:
 func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, phase: float) -> void:
 	if alpha <= 0.0:
 		return
-	# 地面投影
-	_px_ellipse(pos + Vector2(0.0, 2.0), 24.0, 7.0, Color(0, 0, 0, 0.26), 3.0)
-	draw_set_transform(pos, 0.0, Vector2(0.82, 0.82))
+	# 高质量 AI 像素小人（草帽围裙农夫）贴图，走路时上下起伏 + 前倾，朝向用水平镜像
+	var h: float = 104.0
+	var w: float = h * float(TEX_FARMER.get_width()) / float(TEX_FARMER.get_height())
+	var bob: float = absf(sin(phase)) * 5.0 if walking else 0.0
+	var lean: float = sin(phase) * 0.05 if walking else 0.0
 	var f: float = 1.0 if facing >= 0 else -1.0
-	var step: float = sin(phase) if walking else 0.0
-	var bob: float = absf(sin(phase)) * 3.0 if walking else 0.0
-	var o := Vector2(0.0, -bob)
-	# 腿与靴子
-	for k in 2:
-		var lx: float = (-13.0 if k == 0 else 3.0) + step * (7.0 if k == 0 else -7.0)
-		draw_rect(Rect2(o.x + lx - 2.0, o.y - 24.0, 13.0, 22.0), _a(Color("#3a2c22"), alpha))
-		draw_rect(Rect2(o.x + lx, o.y - 23.0, 9.0, 19.0), _a(Color("#5c4832"), alpha))
-		draw_rect(Rect2(o.x + lx - 2.0, o.y - 8.0, 13.0, 8.0), _a(Color("#2c2018"), alpha))
-	# 身体：衬衣 + 绿围裙
-	draw_rect(Rect2(o.x - 21.0, o.y - 62.0, 42.0, 44.0), _a(Color("#2f3f28"), alpha))
-	draw_rect(Rect2(o.x - 18.0, o.y - 60.0, 36.0, 42.0), _a(Color("#5c8f4a"), alpha))
-	draw_rect(Rect2(o.x - 18.0, o.y - 60.0, 36.0, 8.0), _a(Color("#4a7a3c"), alpha))
-	draw_rect(Rect2(o.x - 18.0 + f * 2.0, o.y - 60.0, 10.0, 20.0), _a(Color("#e9b765"), alpha))
-	draw_rect(Rect2(o.x + 8.0 + f * 2.0, o.y - 60.0, 10.0, 20.0), _a(Color("#e9b765"), alpha))
-	# 围裙口袋
-	draw_rect(Rect2(o.x - 9.0 + f * 4.0, o.y - 44.0, 16.0, 12.0), _a(Color("#4f7f41"), alpha))
-	draw_rect(Rect2(o.x - 9.0 + f * 4.0, o.y - 44.0, 16.0, 3.0), _a(Color("#3e6a33"), alpha))
-	# 手臂（与步伐反向摆动）
-	var arm: float = -step * 6.0
-	for k in 2:
-		var ax: float = (-29.0 if k == 0 else 19.0)
-		var ay: float = o.y - 58.0 + arm * (1.0 if k == 0 else -1.0)
-		draw_rect(Rect2(ax, ay, 10.0, 28.0), _a(Color("#d8a04e"), alpha))
-		draw_rect(Rect2(ax, ay + 22.0, 10.0, 8.0), _a(Color("#f2c79c"), alpha))
-	# 头
-	_px_circle(o + Vector2(0.0, -76.0), 16.0, _a(Color("#3a2a1c"), alpha))
-	_px_circle(o + Vector2(0.0, -76.0), 13.0, _a(Color("#f4cfa4"), alpha))
-	draw_rect(Rect2(o.x - 13.0, o.y - 89.0, 26.0, 8.0), _a(Color("#7a4a24"), alpha))
-	draw_rect(Rect2(o.x + f * 5.0 - 2.0, o.y - 81.0, 4.0, 4.0), _a(Color("#2b1c12"), alpha))
-	# 草帽
-	_px_ellipse(o + Vector2(0.0, -91.0), 28.0, 8.0, _a(Color("#3a2a1c"), alpha))
-	_px_ellipse(o + Vector2(0.0, -92.0), 25.0, 6.0, _a(Color("#e8c46a"), alpha))
-	_px_circle(o + Vector2(0.0, -98.0), 15.0, _a(Color("#3a2a1c"), alpha))
-	_px_circle(o + Vector2(0.0, -98.0), 12.0, _a(Color("#f0d07a"), alpha))
-	draw_rect(Rect2(o.x - 12.0, o.y - 98.0, 24.0, 5.0), _a(Color("#c0563a"), alpha))
+	var p := pos + Vector2(0.0, -bob)
+	_px_ellipse(pos + Vector2(0.0, 2.0), 22.0, 7.0, Color(0, 0, 0, 0.26 * alpha), 3.0)
+	draw_set_transform(p, lean, Vector2(f, 1.0))
+	draw_texture_rect(TEX_FARMER, Rect2(-w * 0.5, -h, w, h), false, Color(1.0, 1.0, 1.0, alpha))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 

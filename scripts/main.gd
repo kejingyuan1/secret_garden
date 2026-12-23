@@ -147,7 +147,7 @@ func _on_click(pos: Vector2) -> void:
 		var r: String = sim.buy_upgrade(sh)
 		if r != "":
 			sim.push_log(r)
-			audio.play("harvest" if r.begins_with("Bought") else "deny")
+			audio.play("harvest" if r.begins_with("买到") else "deny")
 			sim.dirty_save = true
 		else:
 			audio.play("deny")
@@ -157,58 +157,82 @@ func _on_click(pos: Vector2) -> void:
 	if ci >= 0:
 		if sim.selected_crop != ci:
 			sim.selected_crop = ci
-			sim.push_log("Selected %s seeds." % String(sim.CROPS[ci].name))
+			sim.push_log("选中了%s种子。" % String(sim.CROPS[ci].name))
 			sim.dirty_save = true
 			audio.play("click")
 		return
-	# 3) 菜畦格：播种 / 浇水 / 收获 / 清枯
+	# 3) 菜畦格：播种 / 浇水 / 收获 / 清枯（金币变化会浮字提示，保证点哪都有反馈）
 	var pi: int = world.plot_at(pos)
 	if pi >= 0:
+		var before: int = sim.coins
 		var msg: String = sim.tap_plot(pi)
 		if msg != "":
 			sim.push_log(msg)
 			sim.dirty_save = true
-			if msg.begins_with("Watered"):
+			var gain: int = sim.coins - before
+			var ftext := ""
+			var fcol := Color("#ffe08a")
+			if msg.begins_with("给"):
 				world.spawn_drops(pi)
 				audio.play("drop")
-			elif msg.begins_with("Planted"):
+				ftext = "已浇水"
+				fcol = Color("#9ad1f0")
+			elif msg.begins_with("播种"):
 				world.spawn_drops(pi)
 				audio.play("plant")
-			elif msg.begins_with("Harvested"):
+				ftext = "播种 -%d 金" % -gain
+				fcol = Color("#b7e6a0")
+			elif msg.begins_with("收获"):
 				audio.play("harvest")
-			elif msg.begins_with("Cleared"):
+				ftext = ("订单完成！+%d 金" % gain) if msg.contains("订单完成") else ("+%d 金" % gain)
+			elif msg.begins_with("清掉"):
 				audio.play("plant")
+				ftext = "已清除"
+				fcol = Color("#d0a06a")
 			else:
 				audio.play("deny")
+				ftext = msg
+				fcol = Color("#ff9a8a")
+			if ftext != "":
+				world.spawn_float_text(world._plot_center(pi) + Vector2(0.0, -42.0), ftext, fcol)
 		else:
 			audio.play("deny")
 		return
 	# 4) 屋门：走过去 → 开门 → 进屋
 	if world.door_hit(pos):
 		if world.go_to_door():
-			sim.push_log("Walking to the cottage...")
+			sim.push_log("走向小屋……")
 			audio.play("click")
+		return
+	# 4b) 樱花树：摇树掉花瓣/果子
+	if world.tree_hit(pos):
+		sim.push_log(world.shake_tree())
+		audio.play("click")
+		world.spawn_float_text(Vector2(world.CANOPY_CX, world.CANOPY_CY + 60.0), "摇了摇树", Color("#ffd0e2"))
 		return
 	# 5) 鱼池：投喂
 	if world.pond_contains(pos):
 		if world.feed_at(pos):
 			sim.counters.fed = int(sim.counters.fed) + 1
-			sim.push_log("Fed the koi.")
+			sim.push_log("喂了锦鲤。")
 			sim.dirty_save = true
 			audio.play("feed")
+			world.spawn_float_text(pos + Vector2(0.0, -40.0), "喂了锦鲤", Color("#9ad1f0"))
 		else:
-			sim.push_log("The pond is frozen solid.")
+			sim.push_log("鱼池结冰了，喂不了鱼。")
 			audio.play("deny")
 		return
 	# 6) 树下落果：拾取换钱
 	var fi: int = world.fruit_at(pos)
 	if fi >= 0:
+		var fpos: Vector2 = world.fruits[fi].pos
 		var fname: String = world.collect_fruit(fi)
 		if fname != "":
 			var gain: int = sim.add_fruit_income()
-			sim.push_log("Picked a fallen %s. +%dc" % [fname, gain])
+			sim.push_log("捡到一颗掉落的%s。+%d 金" % [fname, gain])
 			sim.dirty_save = true
 			audio.play("harvest")
+			world.spawn_float_text(fpos + Vector2(0.0, -30.0), "+%d 金" % gain, Color("#ffe08a"))
 		return
 
 

@@ -1,7 +1,9 @@
 extends Control
 ## 左侧信息面板（HUD）：周数、季节进度、金币/爱心/分数、每周集市订单、下一步提示、速度按钮、
-## 种子清单（含价格）、村舍商店（升级）、日志，以及胜负结算弹层。全部用默认字体 + 程序化色块绘制。
+## 种子清单（含价格）、村舍商店（升级）、日志，以及胜负结算弹层。
+## 界面全部中文；字体使用内嵌的开源 Noto Sans SC（OFL 许可，见 assets/fonts/）。
 
+const CN_FONT := preload("res://assets/fonts/NotoSansSC-Regular.otf")
 const PANEL := Rect2(18.0, 22.0, 372.0, 924.0)
 const PAD_L := 42.0
 const PAD_R := 366.0
@@ -12,10 +14,11 @@ const SEASON_COLORS := {
 	"Autumn": Color("#e08a3c"),
 	"Winter": Color("#8fd0f0"),
 }
-const ROWS_TOP := 454.0
+const SEASON_CN := {"Spring": "春", "Summer": "夏", "Autumn": "秋", "Winter": "冬"}
+const ROWS_TOP := 460.0
 const ROW_H := 33.0
 const ROW_BOX_H := 31.0
-const SHOP_TOP := 722.0
+const SHOP_TOP := 728.0
 const SHOP_H := 44.0
 const SHOP_GAP := 8.0
 const OV_BOX := Rect2(738.0, 250.0, 800.0, 470.0)
@@ -30,19 +33,25 @@ var shop_rects: Array = []
 
 
 func _ready() -> void:
-	font = ThemeDB.fallback_font
+	font = CN_FONT
 	_build_buttons()
+
+
+func _process(_delta: float) -> void:
+	# HUD 每帧按 sim 最新状态重绘，否则金币/周数/订单会变成"贴上去的字"
+	if sim != null:
+		queue_redraw()
 
 
 func _build_buttons() -> void:
 	btn_rects.clear()
 	var ids := ["pause", "1x", "2x", "4x", "next"]
-	var labels := ["II", "1x", "2x", "4x", "+1d"]
+	var labels := ["暂停", "1x", "2x", "4x", "跳一天"]
 	var gap := 6.0
 	var bw: float = (CONTENT_W - gap * 4.0) / 5.0
 	for i in 5:
 		btn_rects.append({
-			"rect": Rect2(PAD_L + float(i) * (bw + gap), 368.0, bw, 42.0),
+			"rect": Rect2(PAD_L + float(i) * (bw + gap), 374.0, bw, 42.0),
 			"id": ids[i],
 			"label": labels[i],
 		})
@@ -59,7 +68,7 @@ func _ensure_layout() -> void:
 	if sim == null:
 		return
 	if font == null:
-		font = ThemeDB.fallback_font
+		font = CN_FONT
 	if btn_rects.is_empty():
 		_build_buttons()
 	if crop_rects.size() != (sim.CROPS as Array).size():
@@ -103,10 +112,10 @@ func _overlay_buttons() -> Array:
 		return out
 	var cx: float = OV_BOX.position.x + OV_BOX.size.x * 0.5
 	if sim.result == "won":
-		out.append({"rect": Rect2(cx - 240.0, OV_BTN_Y, 224.0, 56.0), "id": "continue", "label": "Keep playing"})
-		out.append({"rect": Rect2(cx + 16.0, OV_BTN_Y, 224.0, 56.0), "id": "restart", "label": "New garden"})
+		out.append({"rect": Rect2(cx - 240.0, OV_BTN_Y, 224.0, 56.0), "id": "continue", "label": "继续经营"})
+		out.append({"rect": Rect2(cx + 16.0, OV_BTN_Y, 224.0, 56.0), "id": "restart", "label": "新开花园"})
 	else:
-		out.append({"rect": Rect2(cx - 112.0, OV_BTN_Y, 224.0, 56.0), "id": "restart", "label": "New garden"})
+		out.append({"rect": Rect2(cx - 112.0, OV_BTN_Y, 224.0, 56.0), "id": "restart", "label": "新开花园"})
 	return out
 
 
@@ -130,69 +139,70 @@ func _draw() -> void:
 	draw_rect(Rect2(PANEL.position, Vector2(6.0, PANEL.size.y)), Color("#3d5a43"))
 
 	# 标题
-	_text(PAD_L, 52.0, "Quillmead Garden", 23, Color("#e8f4da"))
+	_text(PAD_L, 54.0, "秘密花园", 26, Color("#e8f4da"))
 
 	# 周数 / 年份 / 季节
-	_text(PAD_L - 2.0, 104.0, "Week %d" % sim.week_number(), 52, Color("#ffffff"))
+	_text(PAD_L - 2.0, 104.0, "第 %d 周" % sim.week_number(), 48, Color("#ffffff"))
 	var season: String = sim.season_name()
 	var scol: Color = SEASON_COLORS[season]
-	_text_right(PAD_R, 62.0, "Year %d" % sim.year(), 17, Color("#b9cbb8"))
-	_text_right(PAD_R, 100.0, season, 22, scol)
+	_text_right(PAD_R, 62.0, "第 %d 年" % sim.year(), 17, Color("#b9cbb8"))
+	_text_right(PAD_R, 100.0, String(SEASON_CN[season]), 24, scol)
 
-	# 进度条（季节内）
+	# 季节进度条
 	var bar := Rect2(PAD_L, 142.0, CONTENT_W, 12.0)
 	draw_rect(bar, Color("#0d1510"))
 	draw_rect(Rect2(bar.position, Vector2(CONTENT_W * sim.season_progress(), 12.0)), scol)
 	for k in 2:
 		draw_rect(Rect2(PAD_L + CONTENT_W * float(k + 1) / 3.0 - 1.0, 142.0, 2.0, 12.0), Color(0, 0, 0, 0.45))
 	draw_rect(bar, Color("#3a5242"), false, 2.0)
-	_text(PAD_L, 172.0, "Day %d/%d  ·  orders close in %d d" % [int(sim.season_day()) + 1, sim.DAYS_PER_SEASON, sim.week_days_left()], 14, Color("#9db3a2"))
+	_text(PAD_L, 172.0, "第 %d/%d 天  ·  离收单还有 %d 天" % [int(sim.season_day()) + 1, sim.DAYS_PER_SEASON, sim.week_days_left()], 14, Color("#9db3a2"))
 
 	# 金币 / 爱心 / 分数
 	draw_circle(Vector2(PAD_L + 9.0, 197.0), 9.0, Color("#b8842a"))
 	draw_circle(Vector2(PAD_L + 9.0, 197.0), 7.0, Color("#f2c24a"))
 	draw_circle(Vector2(PAD_L + 6.5, 194.5), 2.0, Color("#fff0b8"))
 	_text(PAD_L + 24.0, 204.0, "%d" % sim.coins, 20, Color("#ffe08a"))
+	_text(PAD_L + 62.0, 203.0, "金币", 13, Color("#c8b484"))
 	for k in sim.START_HEARTS:
 		var hc: Color = Color("#ff6b6b") if k < sim.hearts else Color("#3b4a3f")
-		_text(PAD_L + 108.0 + float(k) * 23.0, 204.0, "♥", 19, hc)
-	_text_right(PAD_R, 204.0, "Score %d" % sim.score, 16, Color("#b9cbb8"))
+		_text(PAD_L + 124.0 + float(k) * 23.0, 204.0, "♥", 19, hc)
+	_text_right(PAD_R, 204.0, "分数 %d" % sim.score, 15, Color("#b9cbb8"))
 
 	# 订单区
 	draw_rect(Rect2(PAD_L, 216.0, CONTENT_W, 2.0), Color("#2c4033"))
-	_text(PAD_L, 236.0, "MARKET ORDERS", 14, Color("#7f9a85"))
+	_text(PAD_L, 236.0, "集市订单", 16, Color("#9fc4a8"))
 	if not (sim.orders as Array).is_empty():
-		_text_right(PAD_R, 236.0, "closes in %dd" % sim.week_days_left(), 13, Color("#6f8a76"))
+		_text_right(PAD_R, 236.0, "还有 %d 天收单" % sim.week_days_left(), 13, Color("#6f8a76"))
 	_draw_orders()
 
 	# 下一步提示
-	_text(PAD_L, 358.0, sim.next_hint(), 17, Color("#ffe08a"))
+	_text(PAD_L, 368.0, sim.next_hint(), 16, Color("#ffe08a"))
 
 	# 速度按钮
 	_draw_buttons()
 
-	draw_rect(Rect2(PAD_L, 420.0, CONTENT_W, 2.0), Color("#2c4033"))
+	draw_rect(Rect2(PAD_L, 424.0, CONTENT_W, 2.0), Color("#2c4033"))
 
 	# 种子清单
-	_text(PAD_L, 440.0, "SEEDS", 14, Color("#7f9a85"))
-	_text_right(PAD_R, 440.0, "tap to choose · price", 12, Color("#5f7568"))
+	_text(PAD_L, 446.0, "种子", 16, Color("#9fc4a8"))
+	_text_right(PAD_R, 446.0, "点击选择 · 单价", 12, Color("#5f7568"))
 	_draw_crop_rows()
 
-	draw_rect(Rect2(PAD_L, 690.0, CONTENT_W, 2.0), Color("#2c4033"))
+	draw_rect(Rect2(PAD_L, 696.0, CONTENT_W, 2.0), Color("#2c4033"))
 
 	# 村舍商店
-	_text(PAD_L, 712.0, "COTTAGE SHOP", 14, Color("#7f9a85"))
+	_text(PAD_L, 718.0, "村舍商店", 16, Color("#9fc4a8"))
 	_draw_shop()
 
-	draw_rect(Rect2(PAD_L, 830.0, CONTENT_W, 2.0), Color("#2c4033"))
+	draw_rect(Rect2(PAD_L, 836.0, CONTENT_W, 2.0), Color("#2c4033"))
 
 	# 日志
-	_text(PAD_L, 848.0, "JOURNAL", 13, Color("#7f9a85"))
+	_text(PAD_L, 854.0, "日志", 14, Color("#7f9a85"))
 	_draw_journal()
 
 	# 操作提示
-	_text(PAD_L, 916.0, "Tap plot: plant · water · harvest", 13, Color("#6f8a76"))
-	_text(PAD_L, 934.0, "Tap pond: feed koi  ·  Tap door: go inside", 13, Color("#6f8a76"))
+	_text(PAD_L, 922.0, "点菜地：播种 · 浇水 · 收获", 13, Color("#6f8a76"))
+	_text(PAD_L, 940.0, "点鱼池喂锦鲤 · 点屋门进屋 · 点树摇果", 13, Color("#6f8a76"))
 
 	_draw_overlay()
 
@@ -202,26 +212,26 @@ func _order_title(o: Dictionary) -> String:
 	var items: Dictionary = o.items
 	for id in items.keys():
 		var c: Dictionary = sim._crop_by_id(String(id))
-		parts.append("%dx %s" % [int(items[id]), String(c.name)])
+		parts.append("%d × %s" % [int(items[id]), String(c.name)])
 	return " + ".join(parts)
 
 
 func _order_progress(o: Dictionary) -> String:
 	if bool(o.done):
-		return "DONE  +%dc" % int(o.reward)
+		return "已完成   +%d 金" % int(o.reward)
 	var parts: Array = []
 	var items: Dictionary = o.items
 	var have: Dictionary = o.have
 	for id in items.keys():
 		parts.append("%d/%d" % [int(have.get(id, 0)), int(items[id])])
-	return "  ".join(parts) + "   reward %dc" % int(o.reward)
+	return "  ".join(parts) + "   赏金 %d 金" % int(o.reward)
 
 
 func _draw_orders() -> void:
 	var orders: Array = sim.orders
 	if orders.is_empty():
 		if sim.season_name() == "Winter":
-			_text(PAD_L, 272.0, "Winter rest - no market orders this week.", 15, Color("#7f9488"))
+			_text(PAD_L, 272.0, "冬季休耕，本周没有集市订单。", 15, Color("#7f9488"))
 		return
 	for k in 2:
 		var r := Rect2(PAD_L, 248.0 + float(k) * 56.0, CONTENT_W, 50.0)
@@ -256,7 +266,8 @@ func _draw_buttons() -> void:
 			bg = Color("#2a3b2e")
 		draw_rect(r, bg)
 		draw_rect(r, Color("#54705b") if active else Color("#33493a"), false, 2.0)
-		_center_text(r, String(b.label), 18, Color("#ffffff") if active else Color("#c8d8cc"))
+		var sz: int = 16 if id == "pause" or id == "next" else 18
+		_center_text(r, String(b.label), sz, Color("#ffffff") if active else Color("#c8d8cc"))
 
 
 func _draw_crop_rows() -> void:
@@ -277,15 +288,15 @@ func _draw_crop_rows() -> void:
 		# 名称
 		var name_col := Color("#ffffff") if in_season else Color("#7f8f85")
 		_text(70.0, y + 22.0, String(c.name), 17, name_col)
-		# 右侧：价格 + 田间状态
+		# 右侧：单价 + 田间状态
 		var counts: Dictionary = sim.crop_counts(i)
-		var right := "%dc" % int(c.seed)
+		var right := "%d 金" % int(c.seed)
 		var rcol := Color("#d8c48a") if in_season else Color("#6f8076")
 		if int(counts.ripe) > 0:
-			right += "  ·  ripe %d" % int(counts.ripe)
+			right += " · 熟 %d" % int(counts.ripe)
 			rcol = Color("#ffd24a")
 		elif int(counts.growing) > 0:
-			right += "  ·  x%d" % int(counts.growing)
+			right += " · ×%d" % int(counts.growing)
 			rcol = Color("#8fdc5a") if in_season else Color("#6f8076")
 		_text_right(PAD_R, y + 22.0, right, 14, rcol)
 		y += ROW_H
@@ -297,24 +308,24 @@ func _draw_shop() -> void:
 		var which: String = s.id
 		var owned: bool = bool(sim.upgrades.get(which, false))
 		var cost: int = sim.COST_CAN if which == "can" else sim.COST_GREENHOUSE
-		var title: String = "Watering Can II" if which == "can" else "Greenhouse"
-		var note: String = "auto-water daily" if which == "can" else "grow off-season"
+		var title: String = "洒水壶 II" if which == "can" else "温室"
+		var note: String = "每天自动浇水" if which == "can" else "过季也能种"
 		draw_rect(r, Color("#182b1f") if owned else Color("#1b2a20"))
 		draw_rect(r, Color("#3f6b4a") if owned else Color("#44584a"), false, 2.0)
 		_text(r.position.x + 12.0, r.position.y + 28.0, title, 17, Color("#9fc4a8") if owned else Color("#ffffff"))
-		_text(r.position.x + 152.0, r.position.y + 27.0, note, 12, Color("#6f8f78") if owned else Color("#8aa892"))
+		_text(r.position.x + 118.0, r.position.y + 27.0, note, 12, Color("#6f8f78") if owned else Color("#8aa892"))
 		if owned:
-			_text_right(r.end.x - 10.0, r.end.y - 14.0, "Owned", 14, Color("#8fdc5a"))
+			_text_right(r.end.x - 10.0, r.end.y - 14.0, "已购买", 14, Color("#8fdc5a"))
 		else:
 			var col := Color("#ffe08a") if sim.coins >= cost else Color("#8a7a55")
-			_text_right(r.end.x - 10.0, r.position.y + 28.0, "%dc" % cost, 17, col)
+			_text_right(r.end.x - 10.0, r.position.y + 28.0, "%d 金" % cost, 16, col)
 
 
 func _draw_journal() -> void:
 	var lines: Array = sim.log_lines
-	var ly := 868.0
+	var ly := 874.0
 	if lines.is_empty():
-		_text(PAD_L, ly, "Nothing yet. Go say hello to the beds.", 13, Color("#7f9488"))
+		_text(PAD_L, ly, "还没有记录，去菜地看看吧。", 13, Color("#7f9488"))
 		return
 	var start: int = max(0, lines.size() - 2)
 	for k in range(start, lines.size()):
@@ -330,23 +341,23 @@ func _draw_overlay() -> void:
 	draw_rect(Rect2(OV_BOX.position + Vector2(8.0, 10.0), OV_BOX.size), Color(0, 0, 0, 0.35))
 	draw_rect(OV_BOX, Color("#122119"))
 	draw_rect(OV_BOX, Color("#c9a24a") if win else Color("#7c4a42"), false, 4.0)
-	var title := "A bountiful year!" if win else "The garden fell fallow"
-	var sub := "The village celebrates your harvests." if win else "Too many orders were missed. The market moved on."
+	var title := "丰收的一年！" if win else "花园荒废了"
+	var sub := "村民们为你的收成欢呼。" if win else "错过了太多订单，集市不再等你了。"
 	_centered_in(OV_BOX, title, 42, OV_BOX.position.y + 92.0, Color("#ffe08a") if win else Color("#f0a090"))
-	_centered_in(OV_BOX, sub, 19, OV_BOX.position.y + 136.0, Color("#c8d8cc"))
+	_centered_in(OV_BOX, sub, 20, OV_BOX.position.y + 136.0, Color("#c8d8cc"))
 	var lines := [
-		"Year %d  ·  Week %d  ·  %s" % [sim.year(), sim.week_number(), sim.season_name()],
-		"Orders completed:  %d" % sim.orders_done,
-		"Final score:  %d  ·  Coins:  %d" % [sim.score, sim.coins],
+		"第 %d 年 · 第 %d 周 · %s季" % [sim.year(), sim.week_number(), String(SEASON_CN[sim.season_name()])],
+		"完成订单：%d" % sim.orders_done,
+		"最终得分：%d  ·  金币：%d" % [sim.score, sim.coins],
 	]
 	var yy := OV_BOX.position.y + 196.0
 	for ln in lines:
 		_centered_in(OV_BOX, String(ln), 22, yy, Color("#e9f4dc"))
 		yy += 38.0
-	var tip := "Keep playing as long as you like, or start a fresh garden."
+	var tip := "可以继续经营，也可以重新开园。"
 	if not win:
-		tip = "Hearts left: %d of %d. Deliver orders before the week ends." % [sim.hearts, sim.START_HEARTS]
-	_centered_in(OV_BOX, tip, 16, yy + 22.0, Color("#8aa892"))
+		tip = "剩余爱心：%d/%d。记得在周末前交付订单。" % [sim.hearts, sim.START_HEARTS]
+	_centered_in(OV_BOX, tip, 17, yy + 22.0, Color("#8aa892"))
 	for b in _overlay_buttons():
 		var r: Rect2 = b.rect
 		var primary := String(b.id) == "continue"

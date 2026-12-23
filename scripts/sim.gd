@@ -16,7 +16,7 @@ const SAVE_PATH := "user://quillmead_save.json"
 const SAVE_VERSION := 2
 
 const START_COINS := 25
-const START_HEARTS := 3
+const START_HEARTS := 5
 const COST_CAN := 28             # 洒水壶 II：每天自动浇水
 const COST_GREENHOUSE := 48      # 温室：过季作物也能生长
 const WEEK_BONUS := 5            # 一周订单全清的额外奖励
@@ -24,13 +24,13 @@ const SEED_FALLBACK := 4         # 破产保护：无钱无作物时村里接济
 
 # 作物表：适种季节、成熟所需生长天数、形态、果实/根部色与叶色、种子价、出售价
 var CROPS: Array = [
-	{"id": "tomato", "name": "Tomato", "seasons": ["Spring", "Summer"], "days": 4.0, "shape": "vine", "color": "#e0563c", "leaf": "#3f8f3a", "seed": 3, "sell": 6},
-	{"id": "carrot", "name": "Carrot", "seasons": ["Spring", "Autumn"], "days": 3.0, "shape": "root", "color": "#f08a2c", "leaf": "#4a9a3e", "seed": 2, "sell": 4},
-	{"id": "squash", "name": "Squash", "seasons": ["Summer", "Autumn"], "days": 4.0, "shape": "vine", "color": "#f2c84b", "leaf": "#3c8a38", "seed": 4, "sell": 8},
-	{"id": "spinach", "name": "Spinach", "seasons": ["Spring", "Autumn"], "days": 2.0, "shape": "leaf", "color": "#3f9a4a", "leaf": "#4fae55", "seed": 2, "sell": 4},
-	{"id": "pumpkin", "name": "Pumpkin", "seasons": ["Autumn"], "days": 5.0, "shape": "vine", "color": "#e8862a", "leaf": "#3f7f36", "seed": 5, "sell": 10},
-	{"id": "onion", "name": "Onion", "seasons": ["Spring", "Summer"], "days": 3.0, "shape": "root", "color": "#f5ead8", "leaf": "#6aa84f", "seed": 2, "sell": 4},
-	{"id": "beetroot", "name": "Beetroot", "seasons": ["Spring", "Autumn"], "days": 4.0, "shape": "root", "color": "#a02c5a", "leaf": "#4d8f43", "seed": 3, "sell": 6},
+	{"id": "tomato", "name": "番茄", "seasons": ["Spring", "Summer"], "days": 4.0, "shape": "vine", "color": "#e0563c", "leaf": "#3f8f3a", "seed": 3, "sell": 6},
+	{"id": "carrot", "name": "胡萝卜", "seasons": ["Spring", "Autumn"], "days": 3.0, "shape": "root", "color": "#f08a2c", "leaf": "#4a9a3e", "seed": 2, "sell": 4},
+	{"id": "squash", "name": "西葫芦", "seasons": ["Summer", "Autumn"], "days": 4.0, "shape": "vine", "color": "#f2c84b", "leaf": "#3c8a38", "seed": 4, "sell": 8},
+	{"id": "spinach", "name": "菠菜", "seasons": ["Spring", "Autumn"], "days": 2.0, "shape": "leaf", "color": "#3f9a4a", "leaf": "#4fae55", "seed": 2, "sell": 4},
+	{"id": "pumpkin", "name": "南瓜", "seasons": ["Autumn"], "days": 5.0, "shape": "vine", "color": "#e8862a", "leaf": "#3f7f36", "seed": 5, "sell": 10},
+	{"id": "onion", "name": "洋葱", "seasons": ["Spring", "Summer"], "days": 3.0, "shape": "root", "color": "#f5ead8", "leaf": "#6aa84f", "seed": 2, "sell": 4},
+	{"id": "beetroot", "name": "甜菜根", "seasons": ["Spring", "Autumn"], "days": 4.0, "shape": "root", "color": "#a02c5a", "leaf": "#4d8f43", "seed": 3, "sell": 6},
 ]
 
 var save_path: String = SAVE_PATH
@@ -64,7 +64,7 @@ func new_game() -> void:
 	selected_crop = 0
 	counters = {"watered": 0, "harvested": 0, "fed": 0}
 	harvested_by_crop = {}
-	log_lines = ["Welcome to Quillmead Garden."]
+	log_lines = ["欢迎来到秘密花园。"]
 	rain = false
 	dirty_save = false
 	coins = START_COINS
@@ -268,22 +268,26 @@ func _settle_new_day(day_idx: int) -> Dictionary:
 
 	# 周结算：没交的订单扣爱心，扣完判负；否则开新一周订单
 	if day_idx > 0 and day_idx % DAYS_PER_WEEK == 0:
+		var missed := 0
 		for o in orders:
 			if not bool(o.done):
-				hearts -= 1
-				msgs.append("An order was missed. -1 heart")
+				missed += 1
+		if missed > 0:
+			# 每周最多扣 1 心，避免连续几周直接判负；完成订单可回血
+			hearts -= 1
+			msgs.append("错过了 %d 个订单，爱心 -1" % missed)
 		if hearts <= 0:
 			hearts = 0
 			result = "lost"
-			msgs.append("The village lost faith in the garden.")
+			msgs.append("村民们对这座花园失去了信心。")
 		else:
-			msgs.append("A new week begins. New market orders are up.")
+			msgs.append("新的一周开始了，集市挂出了新订单。")
 			_open_week(day_idx / DAYS_PER_WEEK + 1, season)
 
 	# 满一年：通关（结算弹层可继续玩）
 	if result == "" and day_idx >= DAYS_PER_YEAR:
 		result = "won"
-		msgs.append("A year of harvests! The village celebrates you.")
+		msgs.append("一年的丰收！村民们为你庆祝。")
 
 	# 作物日结算
 	var auto_water: bool = bool(upgrades.can)
@@ -298,7 +302,7 @@ func _settle_new_day(day_idx: int) -> Dictionary:
 			p.ripe_days += 1.0
 			if float(p.ripe_days) > RIPE_KEEP_DAYS:
 				p.dead = true
-				msgs.append("%s withered unpicked." % String(c.name))
+				msgs.append("%s 没人收，枯死了。" % String(c.name))
 			p.watered = rain or auto_water
 			continue
 		if not in_season and not bool(upgrades.greenhouse):
@@ -306,20 +310,20 @@ func _settle_new_day(day_idx: int) -> Dictionary:
 			if float(p.growth) <= 0.0:
 				p.growth = 0.0
 				p.dead = true
-				msgs.append("%s withered out of season." % String(c.name))
+				msgs.append("%s 过季枯死了。" % String(c.name))
 		else:
 			var step: float = 1.0 / float(c.days)
 			p.growth += step if was_watered else step * 0.35
 			if float(p.growth) >= 1.0:
 				p.growth = 1.0
 				p.ripe_days = 0.0
-				msgs.append("%s is ready to pick!" % String(c.name))
+				msgs.append("%s 成熟了，可以收了！" % String(c.name))
 		p.watered = rain or auto_water
 
 	# 破产保护：没钱且地里没有任何活作物时，村里接济一点种子钱（避免死局）
 	if result == "" and coins < 2 and not _has_living_crop():
 		coins += SEED_FALLBACK
-		msgs.append("The village shared %d coins for seeds." % SEED_FALLBACK)
+		msgs.append("村里接济了 %d 金币买种子。" % SEED_FALLBACK)
 	return ev
 
 
@@ -333,12 +337,12 @@ func tap_plot(i: int) -> String:
 	if bool(p.dead):
 		var dead_name: String = String(CROPS[int(p.crop)].name)
 		_reset_plot(p)
-		return "Cleared the withered %s." % dead_name
+		return "清掉了枯死的%s。" % dead_name
 	if int(p.crop) < 0:
 		var c: Dictionary = CROPS[selected_crop]
 		var cost: int = int(c.seed)
 		if coins < cost:
-			return "Need %dc for %s seeds." % [cost, String(c.name)]
+			return "金币不足：%s种子要 %d 金。" % [String(c.name), cost]
 		coins -= cost
 		p.crop = selected_crop
 		p.growth = 0.0
@@ -346,8 +350,8 @@ func tap_plot(i: int) -> String:
 		p.ripe_days = 0.0
 		p.dead = false
 		if not (c.seasons as Array).has(season_name()) and not bool(upgrades.greenhouse):
-			return "Planted %s (-%dc). Off season, it may wither." % [String(c.name), cost]
-		return "Planted %s (-%dc)." % [String(c.name), cost]
+			return "播种%s（-%d 金）。过季了，可能会枯死。" % [String(c.name), cost]
+		return "播种%s（-%d 金）。" % [String(c.name), cost]
 	var c2: Dictionary = CROPS[int(p.crop)]
 	if float(p.growth) >= 1.0:
 		var nm: String = String(c2.name)
@@ -368,26 +372,27 @@ func tap_plot(i: int) -> String:
 					coins += int(od.reward)
 					score += int(od.reward)
 					orders_done += 1
-					msg = "Harvested %s. Order done! +%dc" % [nm, int(od.reward)]
+					hearts = mini(hearts + 1, START_HEARTS)
+					msg = "收获%s。订单完成！+%d 金" % [nm, int(od.reward)]
 					if _all_orders_done():
 						coins += WEEK_BONUS
 						score += WEEK_BONUS
-						msg += " Weekly bonus +%dc" % WEEK_BONUS
+						msg += " 本周全清奖励 +%d 金" % WEEK_BONUS
 				else:
-					msg = "Harvested %s. Order %d/%d" % [nm, int(have[cid]), int(need[cid])]
+					msg = "收获%s。订单进度 %d/%d" % [nm, int(have[cid]), int(need[cid])]
 				break
 		if msg == "":
 			var sp: int = int(c2.sell)
 			coins += sp
 			score += sp
-			msg = "Harvested %s. Sold +%dc" % [nm, sp]
+			msg = "收获%s，售出 +%d 金" % [nm, sp]
 		_reset_plot(p)
 		return msg
 	if bool(p.watered) or rain or bool(upgrades.can):
-		return "%s is already watered." % String(c2.name)
+		return "%s已经浇过水了。" % String(c2.name)
 	p.watered = true
 	counters.watered = int(counters.watered) + 1
-	return "Watered the %s." % String(c2.name)
+	return "给%s浇了水。" % String(c2.name)
 
 
 func buy_upgrade(which: String) -> String:
@@ -397,14 +402,14 @@ func buy_upgrade(which: String) -> String:
 	if bool(upgrades.get(which, false)):
 		return ""
 	var cost: int = COST_CAN if which == "can" else COST_GREENHOUSE
-	var title: String = "Watering Can II" if which == "can" else "Greenhouse"
+	var title: String = "洒水壶 II" if which == "can" else "温室"
 	if coins < cost:
-		return "Need %dc for %s." % [cost, title]
+		return "金币不足：%s要 %d 金。" % [title, cost]
 	coins -= cost
 	upgrades[which] = true
 	score += 5
 	dirty_save = true
-	return "Bought %s! (%s)" % [title, "auto-waters every day" if which == "can" else "off-season crops now grow"]
+	return "买到了%s！（%s）" % [title, "每天自动浇水" if which == "can" else "过季作物也能生长了"]
 
 
 func add_fruit_income() -> int:
@@ -424,22 +429,22 @@ func next_hint() -> String:
 			var c: Dictionary = CROPS[int(p.crop)]
 			for o in orders:
 				if not bool(o.done) and (o.items as Dictionary).has(String(c.id)) and int((o.have as Dictionary).get(String(c.id), 0)) < int((o.items as Dictionary)[String(c.id)]):
-					return "Next: pick %s for the order" % String(c.name)
+					return "下一步：收%s交付订单" % String(c.name)
 	for i in plots.size():
 		var p2: Dictionary = plots[i]
 		if int(p2.crop) >= 0 and not bool(p2.dead) and float(p2.growth) >= 1.0:
-			return "Next: pick the %s" % String(CROPS[int(p2.crop)].name)
+			return "下一步：收获%s" % String(CROPS[int(p2.crop)].name)
 	for i in plots.size():
 		var p3: Dictionary = plots[i]
 		if int(p3.crop) >= 0 and not bool(p3.dead) and float(p3.growth) < 1.0 and not bool(p3.watered) and not rain and not bool(upgrades.can):
-			return "Next: water the %s" % String(CROPS[int(p3.crop)].name)
+			return "下一步：给%s浇水" % String(CROPS[int(p3.crop)].name)
 	for i in plots.size():
 		if int(plots[i].crop) < 0:
 			var sel: Dictionary = CROPS[selected_crop]
 			if coins >= int(sel.seed):
-				return "Next: plant %s (%dc)" % [String(sel.name), int(sel.seed)]
-			return "Coins low - harvest to earn more"
-	return "Garden is tended. Check the orders."
+				return "下一步：播种%s（%d 金）" % [String(sel.name), int(sel.seed)]
+			return "金币不足了，先收获卖钱"
+	return "花园打理好了，看看订单吧。"
 
 
 func crop_counts(crop_idx: int) -> Dictionary:
@@ -457,7 +462,7 @@ func crop_counts(crop_idx: int) -> Dictionary:
 func push_log(text: String) -> void:
 	if text == "":
 		return
-	log_lines.append("W%d  %s" % [week_number(), text])
+	log_lines.append("第%d周  %s" % [week_number(), text])
 	while log_lines.size() > MAX_LOG:
 		log_lines.pop_front()
 
