@@ -71,7 +71,7 @@ def tree_mask(rgb: np.ndarray, seed_xy: tuple) -> np.ndarray:
 
 def grass_tile_for(season: str) -> np.ndarray:
     """从该季底图自动挑最纯净的 128x128 草地纹理块。"""
-    im = np.array(Image.open(ART / f"garden_{season}.png").convert("RGB")).astype(float)
+    im = np.array(Image.open(ROOT / "art_src" / f"garden_{season}.png").convert("RGB")).astype(float)
     r, g, b = im[..., 0], im[..., 1], im[..., 2]
     green = (g > r * 1.15) & (g > b * 1.25) & (g > 100) & (g < 235) & (r < 180)
     best, bx, by = -1.0, 0, 0
@@ -113,6 +113,16 @@ def trim_rgba(rgba: np.ndarray, pad: int = 2):
     y0, y1 = max(0, int(ys.min()) - pad), min(rgba.shape[0], int(ys.max()) + pad)
     return rgba[y0:y1, x0:x1], x0, y0
 
+def fence_front_mask(rgb: np.ndarray) -> np.ndarray:
+    """从底图最下沿抠出木栅栏（只保留木桩/横栏与深色描边），其余透明。"""
+    r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
+    wood = (r > 115) & (g > 55) & (b < 110) & (r > g + 22) & (g > b + 8)
+    outline = (r < 110) & (g < 80) & (b < 60) & (r > g + 8)
+    core = ndimage.binary_dilation(wood | outline, iterations=1)
+    core = ndimage.binary_fill_holes(core)
+    return feather_mask(core.astype(float), 1.2)
+
+
 def main():
     manifest = {"garden": {"x": GARDEN_X, "y": GARDEN_Y, "w": GARDEN_W, "h": GARDEN_H}, "seasons": {}}
     bed_cols = [958.7, 1142.8, 1326.9]
@@ -124,7 +134,7 @@ def main():
 
     tree_alpha_ref = None
     for season in ["spring", "summer", "autumn", "winter"]:
-        rgb = np.array(Image.open(ART / f"garden_{season}.png").convert("RGB"))
+        rgb = np.array(Image.open(ROOT / "art_src" / f"garden_{season}.png").convert("RGB"))
         tile = grass_tile_for(season)
         holes = []
 
@@ -177,7 +187,16 @@ def main():
         full_tree_a = ndimage.binary_dilation(full_tree_a > 0.3, iterations=6).astype(np.float32)
         holes.append((tx0, ty0, tx1, ty1, full_tree_a))
 
-        # 4) 干净基础层
+        # 4) 底部前景栅栏：单独抠出，供 Y 排序遮挡人物
+        fx0, fy0, fx1, fy1 = rect_w2t(GARDEN_X, 915.0, GARDEN_X + GARDEN_W, 1005.0)
+        fy1 = min(fy1, TEX_H)
+        fence_rgb = rgb[fy0:fy1, fx0:fx1]
+        fence_a = (fence_front_mask(fence_rgb) * 255).astype(np.uint8)
+        Image.fromarray(np.dstack([fence_rgb, fence_a])).save(ART / f"fence_front_{season}.png", optimize=True)
+        holes.append((fx0, fy0, fx1, fy1, np.ones((fy1 - fy0, fx1 - fx0), np.float32)))
+        fence_world_y = fy0 / SY + GARDEN_Y
+
+        # 5) 干净基础层
         base = synthesize_grass(rgb, tile, holes, 9.0)
         Image.fromarray(base).save(ART / f"base_{season}.jpg", quality=92, optimize=True)
 
@@ -191,6 +210,7 @@ def main():
                      "offset": off(pond_ox, pond_oy, px1 - px0, py1 - py0, pond_rgba.shape[1], pond_rgba.shape[0])},
             "tree": {"w": round(tree_w, 2), "h": round(tree_h, 2),
                      "offset": off(tree_ox, tree_oy, tx1 - tx0, ty1 - ty0, tree_rgba.shape[1], tree_rgba.shape[0])},
+            "fence_front": {"y": round(fence_world_y, 2), "h": round((fy1 - fy0) / SY, 2)},
         }
         print(season, "bed", round(bed_w, 1), round(bed_h, 1),
               "pond", round(pond_w, 1), round(pond_h, 1),

@@ -60,6 +60,15 @@ func _run() -> void:
 	print("[6] arrived=", w.player.pos, " frames=", frames, " dir=", w.player.dir, " dust=", dust_seen, " phase=", snappedf(w.player.phase, 0.1))
 	assert(w.player.pos.distance_to(dest) < 2.0 and dust_seen)
 
+	# Y 排序：走到栅栏后方时栅栏遮挡人物下半身
+	main._on_click(Vector2(700.0 + main.centered_offset().x, 960.0))
+	var frames2 := 0
+	while w.player.walking and frames2 < 2000:
+		await process_frame
+		frames2 += 1
+	print("[8] fence depth: player_y=", snappedf(w.player.pos.y, 0.1), " behind=", w.player_is_behind_fence())
+	assert(w.player_is_behind_fence())
+
 	# ESC 同样弹确认框
 	var esc := InputEventKey.new()
 	esc.keycode = KEY_ESCAPE

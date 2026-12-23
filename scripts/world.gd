@@ -6,6 +6,12 @@ const BASE_SPRING := preload("res://assets/art/base_spring.jpg")
 const BASE_SUMMER := preload("res://assets/art/base_summer.jpg")
 const BASE_AUTUMN := preload("res://assets/art/base_autumn.jpg")
 const BASE_WINTER := preload("res://assets/art/base_winter.jpg")
+const FENCE_FRONT := [
+	preload("res://assets/art/fence_front_spring.png"),
+	preload("res://assets/art/fence_front_summer.png"),
+	preload("res://assets/art/fence_front_autumn.png"),
+	preload("res://assets/art/fence_front_winter.png"),
+]
 const BED_TEX := [
 	preload("res://assets/objects/spring_bed.png"),
 	preload("res://assets/objects/summer_bed.png"),
@@ -463,6 +469,11 @@ func poke_prop(pos: Vector2) -> String:
 			return "石灯叮了一声。" if kind == "sparkle" else "花丛里飘起花瓣。"
 	# 篱笆（上下边缘）
 	var yr: Rect2 = yard_rect()
+	if pos.y >= 915.0 and pos.y <= 1005.0 and not (pos.x > 1108.0 and pos.x < 1200.0):
+		for k in 4:
+			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-6.0, 6.0)))
+		walk_to(Vector2(pos.x, 958.0))
+		return "轻轻敲了敲木篱笆。"
 	if pos.y < yr.position.y + 60.0 or pos.y > yr.end.y - 42.0 or pos.x < yr.position.x + 46.0 or pos.x > yr.end.x - 46.0:
 		for k in 4:
 			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0)))
@@ -1256,8 +1267,6 @@ func _draw_outside() -> void:
 	if int(sim.yard_level) > 1:
 		_draw_yard_extension(yr)
 	_draw_garden_bg()
-	if int(sim.yard_level) > 1:
-		_draw_yard_seam(yr)
 	_draw_fish()
 	_draw_fruits()
 	_draw_plots()
@@ -1266,8 +1275,31 @@ func _draw_outside() -> void:
 	if sim.rain:
 		_draw_rain()
 	_draw_door_state()
-	_draw_player_at(player.pos, int(player.facing), bool(player.walking), 1.0, float(player.phase))
+	_draw_depth_sorted_player_and_fence()
 	_draw_hover()
+
+
+func player_is_behind_fence() -> bool:
+	## Y 排序判据：脚底 y 小于前景栅栏中心时，栅栏遮挡人物下半身
+	return float(player.pos.y) < 960.0
+
+
+func _draw_depth_sorted_player_and_fence() -> void:
+	## Y 排序：脚底 y 小于前景栅栏中心时人在栅栏后（被栅栏遮挡），否则人在栅栏前
+	var cur: int = sim.season_index()
+	var prev: int = (cur + 3) % 4
+	var k: float = sim.in_transition()
+	var fr := Rect2(GARDEN.position.x, 915.0, GARDEN.size.x, 90.0)
+	var player_behind: bool = player_is_behind_fence()
+	if player_behind:
+		_draw_player_at(player.pos, int(player.facing), bool(player.walking), 1.0, float(player.phase))
+	if k < 1.0:
+		draw_texture_rect(FENCE_FRONT[prev], fr, false, Color(1.0, 1.0, 1.0, 1.0 - k))
+		draw_texture_rect(FENCE_FRONT[cur], fr, false, Color(1.0, 1.0, 1.0, k))
+	else:
+		draw_texture_rect(FENCE_FRONT[cur], fr, false)
+	if not player_behind:
+		_draw_player_at(player.pos, int(player.facing), bool(player.walking), 1.0, float(player.phase))
 
 
 func _draw_yard_extension(yr: Rect2) -> void:
