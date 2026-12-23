@@ -56,7 +56,7 @@ func _vp() -> Vector2:
 
 func _zoom_box() -> Rect2:
 	var vp: Vector2 = _vp()
-	return Rect2(vp.x - 340.0, vp.y - 164.0, 300.0, 128.0)
+	return Rect2(vp.x - 340.0, vp.y - 122.0, 300.0, 86.0)
 
 
 func _dialog_box() -> Rect2:
@@ -93,7 +93,7 @@ func _build_zoom_rects() -> void:
 	var zlabels := ["－", "复位", "＋"]
 	for i in 3:
 		zoom_rects.append({
-			"rect": Rect2(zb.position.x + 20.0 + float(i) * 90.0, zb.position.y + 32.0, 76.0, 62.0),
+			"rect": Rect2(zb.position.x + 20.0 + float(i) * 90.0, zb.position.y + 12.0, 76.0, 62.0),
 			"id": zids[i],
 			"label": zlabels[i],
 		})
@@ -447,8 +447,6 @@ func _draw_zoom_box() -> void:
 	var zb: Rect2 = _zoom_box()
 	draw_rect(zb, Color(0.06, 0.09, 0.07, 0.86))
 	draw_rect(zb, Color("#3c5544"), false, 2.0)
-	var z: float = 1.0 if main == null else float(main.zoom)
-	_text(zb.position.x + 20.0, zb.position.y + 22.0, "画面缩放 · ×%.1f" % z, 15, Color("#c8dcc8"))
 	for b in zoom_rects:
 		var r: Rect2 = b.rect
 		draw_rect(r, Color("#264331"))

@@ -25,7 +25,10 @@ const TREE_TEX := [
 	preload("res://assets/objects/winter_tree.png"),
 ]
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
-const TEX_FARMER := preload("res://assets/sprites/farmer.png")
+const FARMER_SHEET := preload("res://assets/sprites/farmer_sheet.png")
+const FARMER_BACK_SHEET := preload("res://assets/sprites/farmer_back_sheet.png")
+const FARMER_FW := 99.0
+const FARMER_FH := 177.0
 const TEX_KOI := preload("res://assets/sprites/koi.png")
 const TEX_SPROUT := preload("res://assets/sprites/sprout.png")
 const TEX_GROWING := preload("res://assets/sprites/growing.png")
@@ -1726,35 +1729,30 @@ func _draw_critters() -> void:
 func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, phase: float) -> void:
 	if alpha <= 0.0:
 		return
-	## 贴地奔跑：双脚锚点固定在 pos，用压步压缩代替整体悬浮，并按移动方向转身/缩放
+	## 逐帧动画农夫：迈腿/甩手/眨眼/背面视角，靴底与阴影同锚点贴地
 	var dir: Vector2 = player.dir
 	var h: float = 104.0
-	var w: float = h * float(TEX_FARMER.get_width()) / float(TEX_FARMER.get_height())
-	var stride: float = absf(sin(phase)) if walking else 0.0
-	var f: float = 1.0 if facing >= 0 else -1.0
-	var sx: float = f
-	var sy: float = 1.0
-	var lean: float = 0.0
-	var tint := Color(1.0, 1.0, 1.0, alpha)
+	var w: float = h * FARMER_FW / FARMER_FH
+	var is_back: bool = walking and dir.y < -0.35
+	var sheet: Texture2D = FARMER_BACK_SHEET if is_back else FARMER_SHEET
+	var frame: int = 0
+	var stride: float = 0.0
 	if walking:
-		# 每一步落地时略微下压，绝不整体抬离地面
-		sy = 1.0 - 0.045 * stride
-		sx *= 1.0 + 0.022 * stride
-		if dir.y < -0.35:
-			# 朝屏幕上方（背向镜头）：缩小并压暗，模拟背面视角
-			sx *= 0.88
-			sy *= 0.90
-			tint = Color(0.84, 0.86, 0.82, alpha)
-		elif dir.y > 0.35:
-			# 朝屏幕下方（正面）：略微放大
-			sx *= 1.04
-			sy *= 1.03
-		lean = -dir.x * 0.035 + sin(phase) * 0.012
-	# 阴影始终贴地，不随步伐浮起
-	var shadow_w: float = 21.0 * (0.9 if dir.y < -0.35 else 1.0)
-	_px_ellipse(pos + Vector2(0.0, 2.0), shadow_w, 6.5, Color(0, 0, 0, 0.30 * alpha), 3.0)
+		frame = int(floor(phase / TAU * (4.0 if is_back else 8.0))) % (4 if is_back else 8)
+		stride = absf(sin(phase))
+	elif int(fmod(t, 3.6)) == 3 and fmod(t, 3.6) > 3.44:
+		frame = 3  # 站立时周期性眨眼
+	var f: float = 1.0 if facing >= 0 else -1.0
+	var sx: float = f * (1.0 + 0.015 * stride)
+	var sy: float = 1.0 - 0.03 * stride
+	var lean: float = -dir.x * 0.03 if walking else 0.0
+	if is_back:
+		sx *= 0.92
+		sy *= 0.94
+	# 阴影与靴底共用 pos 锚点（半径仅 5px，紧贴脚底，不留空隙）
+	_px_ellipse(pos + Vector2(0.0, 1.0), 17.0, 5.0, Color(0, 0, 0, 0.34 * alpha), 2.0)
 	draw_set_transform(pos, lean, Vector2(sx, sy))
-	draw_texture_rect(TEX_FARMER, Rect2(-w * 0.5, -h, w, h), false, tint)
+	draw_texture_rect_region(sheet, Rect2(-w * 0.5, -h, w, h), Rect2(float(frame) * FARMER_FW, 0.0, FARMER_FW, FARMER_FH), Color(1.0, 1.0, 1.0, alpha))
 	draw_set_transform(Vector2.ZERO, 0.0, Vector2.ONE)
 
 
