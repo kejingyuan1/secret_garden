@@ -21,9 +21,12 @@ var pointer_start := Vector2.ZERO
 var pointer_moved: bool = false
 var touches: Dictionary = {}
 var pinch_dist: float = 0.0
-var drag_candidate: String = ""
-var drag_id: String = ""
-var drag_last_local := Vector2.ZERO
+const LONG_PRESS_TIME := 0.42
+var press_item: String = ""
+var press_time: float = 0.0
+var press_triggered: bool = false
+var press_world_offset := Vector2.ZERO
+var pending_place: Dictionary = {}
 var last_vp_size := Vector2.ZERO
 var camera_pan := Vector2.ZERO
 
@@ -94,6 +97,17 @@ func _process(delta: float) -> void:
 		last_vp_size = vp
 		_apply_camera()
 		_clamp_camera()
+	if pointer_down and press_item != "" and not press_triggered and not pointer_moved \
+		and world != null and world.drag_id == "" and hud.dialog.is_empty():
+		press_time += delta
+		if press_time >= LONG_PRESS_TIME:
+			press_triggered = true
+			pointer_moved = true
+			if world.begin_drag(press_item):
+				_update_press(pointer_start)
+				audio.play("click")
+				world.spawn_float_text(world.drag_origin + Vector2(0.0, -46.0), "拖动摆放中…", Color("#cfe8ff"))
+			press_item = ""
 	if shot_mode != "":
 		shot_frames += 1
 		if shot_frames == 60 and not shot_done:
@@ -205,6 +219,9 @@ func _on_back_pressed() -> void:
 		sim.save_game()
 	if not hud.dialog.is_empty():
 		hud.hide_dialog()
+		if not pending_place.is_empty():
+			pending_place = {}
+			world.clear_drag()
 		return
 	if sim.result != "" and not sim.result_ack:
 		return
@@ -232,20 +249,19 @@ func _unhandled_input(event: InputEvent) -> void:
 			return
 		if mb.button_index == MOUSE_BUTTON_LEFT:
 			if mb.pressed:
-				pointer_down = true
-				pointer_start = mb.position
-				pointer_moved = false
-				drag_last_local = world.to_local(mb.position)
-				drag_candidate = world.item_at(drag_last_local) if hud.dialog.is_empty() and sim.result == "" else ""
+				_begin_press(mb.position)
 			else:
 				pointer_down = false
-				_end_drag(mb.position)
+				_end_press(mb.position)
 		return
 	if event is InputEventMouseMotion and pointer_down:
 		var mm: InputEventMouseMotion = event
 		if (mm.position - pointer_start).length() > 10.0:
 			pointer_moved = true
-		if _try_drag_to(mm.position):
+			if world.drag_id == "":
+				press_item = ""   # 未长按就移动 = 平移视角/取消误触
+		_update_press(mm.position)
+		if world.drag_id != "":
 			return
 		if pointer_moved and absf(zoom - 1.0) > 0.01:
 			world.position += mm.relative
@@ -256,14 +272,10 @@ func _unhandled_input(event: InputEvent) -> void:
 		if st.pressed:
 			touches[st.index] = st.position
 			if touches.size() == 1:
-				pointer_down = true
-				pointer_start = st.position
-				pointer_moved = false
-				drag_last_local = world.to_local(st.position)
-				drag_candidate = world.item_at(drag_last_local) if hud.dialog.is_empty() and sim.result == "" else ""
+				_begin_press(st.position)
 			elif touches.size() == 2:
 				pointer_moved = true
-				drag_candidate = ""
+				press_item = ""
 				pinch_dist = _touch_dist()
 		else:
 			touches.erase(st.index)
@@ -271,7 +283,7 @@ func _unhandled_input(event: InputEvent) -> void:
 				pinch_dist = 0.0
 			if touches.is_empty():
 				pointer_down = false
-				_end_drag(st.position)
+				_end_press(st.position)
 		return
 	if event is InputEventScreenDrag:
 		var sd: InputEventScreenDrag = event
@@ -285,41 +297,68 @@ func _unhandled_input(event: InputEvent) -> void:
 		else:
 			if pointer_down and (sd.position - pointer_start).length() > 12.0:
 				pointer_moved = true
-			if _try_drag_to(sd.position):
+				if world.drag_id == "":
+					press_item = ""
+			_update_press(sd.position)
+			if world.drag_id != "":
 				return
 			if pointer_moved and absf(zoom - 1.0) > 0.01:
 				world.position += sd.relative
 				_clamp_camera()
 
 
-func _try_drag_to(screen_pos: Vector2) -> bool:
-	## 物件拖拽：按住菜畦/鱼池/树木拖动，重载其世界坐标
-	if drag_candidate == "" or not pointer_moved:
-		return false
-	if drag_id == "":
-		drag_id = drag_candidate
-	var cur_local: Vector2 = world.to_local(screen_pos)
-	var delta: Vector2 = cur_local - drag_last_local
-	drag_last_local = cur_local
-	if delta.length() > 0.1:
-		world.drag_item(drag_id, delta)
-	return true
-
-
-func _end_drag(screen_pos: Vector2) -> void:
-	if drag_id != "":
-		var it: Dictionary = sim.find_item(drag_id)
-		if not it.is_empty():
-			world.spawn_float_text(Vector2(it.x, it.y - float(it.h) * 0.5), "已摆放", Color("#c8e8c0"))
-		sim.dirty_save = true
-		sim.save_game()
-		save_timer = 0.0
-		drag_id = ""
-		drag_candidate = ""
+func _begin_press(screen_pos: Vector2) -> void:
+	## 按下：先记录候选物件，必须长按 0.42 秒才进入拖动，避免误触
+	pointer_down = true
+	pointer_start = screen_pos
+	pointer_moved = false
+	press_item = ""
+	press_time = 0.0
+	press_triggered = false
+	if not hud.dialog.is_empty() or sim.result != "" or world.mode != "outside":
 		return
-	drag_candidate = ""
-	if not pointer_moved:
+	var local: Vector2 = world.to_local(screen_pos)
+	var id: String = world.item_at(local)
+	if id == "":
+		return
+	var it: Dictionary = sim.find_item(id)
+	if it.is_empty():
+		return
+	press_item = id
+	press_world_offset = local - Vector2(float(it.x), float(it.y))
+
+
+func _update_press(screen_pos: Vector2) -> void:
+	if world.drag_id != "":
+		world.update_drag(world.to_local(screen_pos) - press_world_offset)
+
+
+func _end_press(screen_pos: Vector2) -> void:
+	if world.drag_id != "" and pending_place.is_empty():
+		_finish_item_drag()
+		return
+	press_item = ""
+	if not pointer_moved and not press_triggered:
 		_handle_tap(screen_pos)
+
+
+func _finish_item_drag() -> void:
+	## 松手：绿色落点弹框确认；红色落点直接拒绝并留在原位
+	if world.drag_target.distance_to(world.drag_origin) < 6.0:
+		world.clear_drag()
+		return
+	if world.drag_valid:
+		pending_place = {"id": world.drag_id, "target": world.drag_target}
+		var it: Dictionary = sim.find_item(world.drag_id)
+		var nm: String = "菜畦" if String(it.kind) == "bed" else ("鱼池" if String(it.kind) == "pond" else "樱花树")
+		hud.show_dialog("把%s放在这里吗？" % nm, "落点显示绿色，表示此处可以摆放；确认后会保存到新位置。", [
+			{"id": "place", "label": "放在此处"},
+			{"id": "place_cancel", "label": "取消"},
+		])
+	else:
+		world.clear_drag()
+		world.spawn_float_text(world.drag_target + Vector2(0.0, -30.0), "这里有东西挡着，放不下", Color("#ff8a7a"))
+		audio.play("deny")
 
 
 func _handle_tap(pos: Vector2) -> void:
@@ -350,6 +389,25 @@ func _on_click(pos: Vector2) -> void:
 			hud.hide_dialog()
 			world.start_enter()
 			audio.play("door")
+		elif dact == "place":
+			hud.hide_dialog()
+			if not pending_place.is_empty():
+				var pid: String = String(pending_place.id)
+				var pt: Vector2 = pending_place.target
+				pending_place = {}
+				if sim.move_item(pid, pt.x, pt.y):
+					sim.dirty_save = true
+					if not no_save:
+						sim.save_game()
+					save_timer = 0.0
+					world.clear_drag()
+					world.spawn_float_text(pt + Vector2(0.0, -46.0), "已摆放", Color("#b8f0c0"))
+					audio.play("harvest")
+		elif dact == "place_cancel":
+			hud.hide_dialog()
+			pending_place = {}
+			world.clear_drag()
+			audio.play("click")
 		elif dact == "stay":
 			hud.hide_dialog()
 			audio.play("click")
@@ -557,6 +615,8 @@ func _show_fence_dialog() -> void:
 
 func _restart_game() -> void:
 	hud.hide_dialog()
+	pending_place = {}
+	world.clear_drag()
 	_zoom_at(1.0, view_center())
 	sim.new_game()
 	world.reset_after_restart()
@@ -578,8 +638,8 @@ func _notification(what: int) -> void:
 		hover_plot = -1
 		touches.clear()
 		pointer_down = false
-		drag_id = ""
-		drag_candidate = ""
+		press_item = ""
+		press_triggered = false
 
 
 # ------------------------------------------------------------------ 截图自检

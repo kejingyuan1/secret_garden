@@ -45,9 +45,9 @@ const EXT_ROW_START := 1118.0
 const EXT_ROW_STEP := 145.0
 const BED_SIZE := Vector2(158.4, 110.0)
 const POND_HOME := Vector2(1635.2, 795.2)
-const POND_SIZE := Vector2(319.8, 230.8)
+const POND_SIZE := Vector2(340.12, 249.95)
 const TREE_HOME := Vector2(1622.0, 190.0)
-const TREE_SIZE := Vector2(318.0, 290.6)
+const TREE_SIZE := Vector2(318.01, 290.61)
 
 # 作物表：适种季节、成熟所需生长天数、形态、果实/根部色与叶色、种子价、出售价
 var CROPS: Array = [

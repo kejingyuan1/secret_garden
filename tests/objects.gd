@@ -47,26 +47,66 @@ func _run() -> void:
 	print("[5] tree moved ->", w.tree_center(), " hit=", w.tree_hit(newt + Vector2(22.12, 13.75)), " item_at=", w.item_at(newt + Vector2(22.12, 13.75)))
 	assert(w.item_at(newt + Vector2(22.12, 13.75)) == "tree")
 
-	# 真实输入拖拽（鼠标按下 + 移动 + 抬起）
-	var start_s: Vector2 = w.to_global(Vector2(w._plot_center(1).x, w._plot_center(1).y))
-	var down := InputEventMouseButton.new()
-	down.button_index = MOUSE_BUTTON_LEFT
-	down.pressed = true
-	down.position = start_s
-	down.global_position = start_s
-	Input.parse_input_event(down)
+	# 真实输入：短按拖动不生效（防误触），长按 0.42s 后才进入虚化拖动
+	var b1_before: Vector2 = Vector2(s.find_item("bed_1").x, s.find_item("bed_1").y)
+	var start_s: Vector2 = w.to_global(b1_before)
+	main._begin_press(start_s)
+	main.pointer_moved = true
+	main._update_press(start_s + Vector2(80.0, -40.0))
+	main._update_press(start_s + Vector2(80.0, -40.0))
+	main._end_press(start_s + Vector2(80.0, -40.0))
 	await process_frame
-	var move := InputEventMouseMotion.new()
-	move.position = start_s + Vector2(60.0, -40.0)
-	move.relative = Vector2(60.0, -40.0)
-	Input.parse_input_event(move)
+	var b1_after_short: Vector2 = Vector2(s.find_item("bed_1").x, s.find_item("bed_1").y)
+	print("[6a] short drag ignored: before=", b1_before, " after=", b1_after_short, " same=", b1_before == b1_after_short)
+	assert(b1_before == b1_after_short)
+
+	main._begin_press(start_s)
+	await create_timer(0.55).timeout
+	var dragging: bool = w.drag_id == "bed_1"
+	var target_world := Vector2(780.0, 800.0)
+	var target_screen: Vector2 = w.to_global(target_world)
+	main._update_press(target_screen)
 	await process_frame
-	var up := down.duplicate() as InputEventMouseButton
-	up.pressed = false
-	Input.parse_input_event(up)
+	var valid_free: bool = w.drag_valid
+	main._end_press(target_screen)
+	await process_frame
+	var dlg_title: String = String(main.hud.dialog.get("title", ""))
+	print("[6b] long press drag=", dragging, " valid=", valid_free, " dialog='", dlg_title, "'")
+	assert(dragging and valid_free and dlg_title.begins_with("把菜畦放在这里吗"))
+	# 取消：位置不变
+	var cancel_btn: Dictionary = main.hud.dialog.buttons[1]
+	main._on_click((cancel_btn.rect as Rect2).get_center())
+	await process_frame
+	print("[6c] cancel place: bed_1=", w._plot_center(1), " dialog_empty=", main.hud.dialog.is_empty())
+	assert(w._plot_center(1) == b1_before)
+
+	# 拖到被占用处 → 红色不可放，松手不弹框且回原位
+	main._begin_press(start_s)
+	await create_timer(0.55).timeout
+	var occupied_screen: Vector2 = w.to_global(Vector2(958.7, 465.4))  # bed_0 位置
+	main._update_press(occupied_screen)
+	await process_frame
+	var valid_blocked: bool = w.drag_valid
+	main._end_press(occupied_screen)
+	await process_frame
+	print("[6d] occupied target valid=", valid_blocked, " dialog_empty=", main.hud.dialog.is_empty(), " bed_1=", w._plot_center(1))
+	assert(not valid_blocked and main.hud.dialog.is_empty() and w._plot_center(1) == b1_before)
+
+	# 确认摆放
+	main._begin_press(start_s)
+	await create_timer(0.55).timeout
+	main._update_press(target_screen)
+	await process_frame
+	main._end_press(target_screen)
+	await process_frame
+	var place_btn: Dictionary = main.hud.dialog.buttons[0]
+	# 走真实输入链路点“放在此处”，避免只测 _on_click 漏掉拖动残留状态
+	main._begin_press((place_btn.rect as Rect2).get_center())
+	main._end_press((place_btn.rect as Rect2).get_center())
 	await process_frame
 	var b1: Dictionary = s.find_item("bed_1")
-	print("[6] drag input bed_1 -> (", snappedf(b1.x, 0.1), ",", snappedf(b1.y, 0.1), ")")
+	print("[6e] confirmed place bed_1 -> (", snappedf(b1.x, 0.1), ",", snappedf(b1.y, 0.1), ")")
+	assert(absf(float(b1.x) - 780.0) < 1.0 and absf(float(b1.y) - 800.0) < 1.0)
 
 	# 庭院升级联动属性（Lv1 -> Lv6）
 	s.coins = 2000
@@ -90,7 +130,7 @@ func _run() -> void:
 	var lb: Dictionary = loaded.find_item("bed_3")
 	var lp: Dictionary = loaded.find_item("pond")
 	print("[9] v5 load=", ok, " level=", loaded.yard_level, " bed_3=", snappedf(lb.x, 0.1), ",", snappedf(lb.y, 0.1), " pond=", snappedf(lp.x, 0.1), ",", snappedf(lp.y, 0.1), " attrs=", loaded.yard.attributes)
-	assert(ok and is_equal_approx(lb.x, 700.0) and is_equal_approx(lp.x, 1300.0))
+	assert(ok and is_equal_approx(lb.x, 700.0) and is_equal_approx(lp.x + w.POND_SPRITE_OFFSET.x, 1300.0))
 
 	# v4 迁移（生成默认物件）
 	var f := FileAccess.open("user://objects_v4.json", FileAccess.WRITE)

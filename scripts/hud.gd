@@ -90,12 +90,10 @@ func _build_zoom_rects() -> void:
 	var zb: Rect2 = _zoom_box()
 	zoom_rects.clear()
 	var zids := ["zoom_out", "zoom_reset", "zoom_in"]
-	var zlabels := ["－", "复位", "＋"]
 	for i in 3:
 		zoom_rects.append({
 			"rect": Rect2(zb.position.x + 20.0 + float(i) * 90.0, zb.position.y + 12.0, 76.0, 62.0),
 			"id": zids[i],
-			"label": zlabels[i],
 		})
 
 
@@ -444,14 +442,68 @@ func _draw_journal() -> void:
 
 
 func _draw_zoom_box() -> void:
+	## 像素风木牌缩放控件：木框 + 像素图标（缩小 / 全景 / 放大），无文字比例
 	var zb: Rect2 = _zoom_box()
-	draw_rect(zb, Color(0.06, 0.09, 0.07, 0.86))
-	draw_rect(zb, Color("#3c5544"), false, 2.0)
+	# 木牌底：深色描边 + 木色 + 高光/暗边 + 四角钉
+	draw_rect(zb.grow(3.0), Color("#1d140c"))
+	draw_rect(zb, Color("#6b4226"))
+	draw_rect(Rect2(zb.position.x, zb.position.y, zb.size.x, 4.0), Color("#8a5a34"))
+	draw_rect(Rect2(zb.position.x, zb.position.y + 4.0, zb.size.x, 3.0), Color("#7d4e2c"))
+	draw_rect(Rect2(zb.position.x, zb.end.y - 5.0, zb.size.x, 5.0), Color("#4e2f1a"))
+	for nail in [zb.position + Vector2(8.0, 8.0), Vector2(zb.end.x - 12.0, zb.position.y + 8.0),
+			Vector2(zb.position.x + 8.0, zb.end.y - 12.0), zb.end - Vector2(12.0, 12.0)]:
+		draw_rect(Rect2(nail.x, nail.y, 5.0, 5.0), Color("#2a1b10"))
+		draw_rect(Rect2(nail.x + 1.0, nail.y + 1.0, 3.0, 3.0), Color("#d9a85a"))
 	for b in zoom_rects:
 		var r: Rect2 = b.rect
-		draw_rect(r, Color("#264331"))
-		draw_rect(r, Color("#4b6c55"), false, 2.0)
-		_center_text(r, String(b.label), 24 if String(b.id) != "zoom_reset" else 16, Color("#e8f4da"))
+		# 木按钮：描边 + 木面 + 顶部亮条 + 底部暗条
+		draw_rect(r.grow(2.0), Color("#1d140c"))
+		draw_rect(r, Color("#9a6338"))
+		draw_rect(Rect2(r.position.x + 3.0, r.position.y + 3.0, r.size.x - 6.0, 3.0), Color("#c38b52"))
+		draw_rect(Rect2(r.position.x + 3.0, r.end.y - 8.0, r.size.x - 6.0, 5.0), Color("#6e4526"))
+		draw_rect(Rect2(r.position.x + 3.0, r.position.y + 6.0, 3.0, r.size.y - 14.0), Color("#b07a46"))
+		var c: Vector2 = r.get_center()
+		match String(b.id):
+			"zoom_in", "zoom_out":
+				# 像素放大镜：镜圈 + 镜柄 + 加/减号
+				_pixel_magnifier(c + Vector2(-3.0, -3.0), 17.0, Color("#ffe6b0"))
+				var bar := Color("#fff4d6")
+				if String(b.id) == "zoom_in":
+					draw_rect(Rect2(c.x - 13.0, c.y - 6.0, 20.0, 5.0), bar)
+					draw_rect(Rect2(c.x - 5.0, c.y - 14.0, 5.0, 20.0), bar)
+				else:
+					draw_rect(Rect2(c.x - 13.0, c.y - 6.0, 20.0, 5.0), bar)
+			"zoom_reset":
+				# 像素全景：四角取景框 + 中心点
+				var col := Color("#ffe6b0")
+				var bw := 9.0
+				var th := 5.0
+				var hx0: float = c.x - 19.0
+				var hx1: float = c.x + 19.0
+				var hy0: float = c.y - 16.0
+				var hy1: float = c.y + 16.0
+				draw_rect(Rect2(hx0, hy0, bw, th), col)
+				draw_rect(Rect2(hx0, hy0, th, bw), col)
+				draw_rect(Rect2(hx1 - bw, hy0, bw, th), col)
+				draw_rect(Rect2(hx1 - th, hy0, th, bw), col)
+				draw_rect(Rect2(hx0, hy1 - th, bw, th), col)
+				draw_rect(Rect2(hx0, hy1 - bw, th, bw), col)
+				draw_rect(Rect2(hx1 - bw, hy1 - th, bw, th), col)
+				draw_rect(Rect2(hx1 - th, hy1 - bw, th, bw), col)
+				draw_rect(Rect2(c.x - 4.0, c.y - 4.0, 8.0, 8.0), col)
+
+
+func _pixel_magnifier(c: Vector2, rad: float, col: Color) -> void:
+	## 硬边像素放大镜，避免系统 UI 字体感
+	var u := 4.0
+	var n: int = int(rad / u)
+	for i in range(-n, n):
+		for j in range(-n, n):
+			var d: float = sqrt(float(i * i + j * j)) * u
+			if d <= rad and d >= rad - 5.0:
+				draw_rect(Rect2(c.x + float(i) * u, c.y + float(j) * u, u, u), col)
+	draw_rect(Rect2(c.x + rad * 0.62, c.y + rad * 0.92 - 2.0, 5.0, 14.0), Color("#1d140c"))
+	draw_rect(Rect2(c.x + rad * 0.72, c.y + rad * 0.92 - 1.0, 3.0, 11.0), Color("#ffe6b0"))
 
 
 func _draw_dialog() -> void:
@@ -467,8 +519,8 @@ func _draw_dialog() -> void:
 	_centered_in(dbox, String(dialog.body), 20, dbox.position.y + 136.0, Color("#d6e4d2"))
 	for b in (dialog.buttons as Array):
 		var r: Rect2 = b.rect
-		draw_rect(r, Color("#3f804d") if String(b.id) == "enter" or String(b.id) == "yes" or String(b.id) == "stay" else Color("#243c2c"))
-		draw_rect(r, Color("#6fa97c") if String(b.id) == "enter" or String(b.id) == "yes" or String(b.id) == "stay" else Color("#4f6e58"), false, 2.0)
+		draw_rect(r, Color("#3f804d") if String(b.id) in ["enter", "yes", "stay", "place"] else Color("#243c2c"))
+		draw_rect(r, Color("#6fa97c") if String(b.id) in ["enter", "yes", "stay", "place"] else Color("#4f6e58"), false, 2.0)
 		_center_text(r, String(b.label), 22, Color("#ffffff"))
 
 

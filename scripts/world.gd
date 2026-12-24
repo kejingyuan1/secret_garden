@@ -102,6 +102,11 @@ var tree_shake: float = 0.0
 var mouse_local := Vector2(-1.0, -1.0)
 var door_confirm_pending: bool = false
 var ext_patches: Array = []
+# 长按拖动摆放状态
+var drag_id: String = ""
+var drag_origin := Vector2.ZERO
+var drag_target := Vector2.ZERO
+var drag_valid: bool = true
 
 # 角色与进出屋状态机
 var mode: String = "outside"
@@ -517,7 +522,7 @@ func _is_obstacle(p: Vector2) -> bool:
 	var dy: float = (p.y - pc.y) / (pr.y + 8.0)
 	if dx * dx + dy * dy <= 1.0:
 		return true
-	var tc: Vector2 = tree_center() + Vector2(22.12, 13.75)
+	var tc: Vector2 = tree_center()
 	if absf(p.x - tc.x) < 22.0 and absf(p.y - tc.y) < 62.0:
 		return true
 	if p.x < 880.0 and p.y < 520.0:
@@ -925,14 +930,18 @@ func tree_item() -> Dictionary:
 	return sim.find_item("tree") if sim != null else {}
 
 
+const POND_SPRITE_OFFSET := Vector2(0.0, 0.0)
+const TREE_SPRITE_OFFSET := Vector2(22.12, 13.75)
+
+
 func pond_center() -> Vector2:
 	var it: Dictionary = pond_item()
-	return Vector2(it.x, it.y) if not it.is_empty() else Vector2(POND_CX, POND_CY)
+	return (Vector2(it.x, it.y) + POND_SPRITE_OFFSET) if not it.is_empty() else Vector2(POND_CX, POND_CY)
 
 
 func tree_center() -> Vector2:
 	var it: Dictionary = tree_item()
-	return Vector2(it.x, it.y) if not it.is_empty() else Vector2(CANOPY_CX, CANOPY_CY)
+	return (Vector2(it.x, it.y) + TREE_SPRITE_OFFSET) if not it.is_empty() else Vector2(CANOPY_CX, CANOPY_CY)
 
 
 func _plot_center(i: int) -> Vector2:
@@ -1270,6 +1279,7 @@ func _draw_outside() -> void:
 	_draw_fish()
 	_draw_fruits()
 	_draw_plots()
+	_draw_drag_overlay()
 	_draw_critters()
 	_draw_particles()
 	if sim.rain:
@@ -1446,7 +1456,6 @@ func _draw_objects(prev: int, cur: int, k: float) -> void:
 	var items: Array = sim.yard.get("items", [])
 	if items.is_empty():
 		return
-	var tree_off := Vector2(22.12, 13.75)
 	var shake_dx: float = sin(tree_shake * 48.0) * 13.0 * tree_shake if tree_shake > 0.01 else 0.0
 	var passes: Array = []
 	if k < 1.0:
@@ -1459,6 +1468,8 @@ func _draw_objects(prev: int, cur: int, k: float) -> void:
 			continue
 		var col := Color(1.0, 1.0, 1.0, alpha)
 		for it in items:
+			if drag_id != "" and String(it.id) == drag_id:
+				continue
 			var kind: String = String(it.kind)
 			var tex: Texture2D
 			var sc: float = 1.0
@@ -1470,10 +1481,11 @@ func _draw_objects(prev: int, cur: int, k: float) -> void:
 				"pond":
 					tex = POND_TEX[idx]
 					sc = 1.0 + 0.10 * float(sim.attr_level("pond") - 1)
+					off = POND_SPRITE_OFFSET * sc
 				"tree":
 					tex = TREE_TEX[idx]
 					sc = 1.0 + 0.08 * float(sim.attr_level("tree") - 1)
-					off = tree_off * sc + Vector2(shake_dx, 0.0)
+					off = TREE_SPRITE_OFFSET * sc + Vector2(shake_dx, 0.0)
 				_:
 					continue
 			var w: float = float(it.w) * sc
@@ -1493,11 +1505,11 @@ func item_at(pos: Vector2) -> String:
 		var dx: float = (pos.x - float(it.x)) / (float(it.w) * 0.5)
 		var dy: float = (pos.y - float(it.y)) / (float(it.h) * 0.5)
 		if kind == "tree":
-			dx = (pos.x - float(it.x) - 22.12) / (float(it.w) * 0.46)
-			dy = (pos.y - float(it.y) - 13.75 + float(it.h) * 0.1) / (float(it.h) * 0.42)
+			dx = (pos.x - float(it.x) - TREE_SPRITE_OFFSET.x) / (float(it.w) * 0.46)
+			dy = (pos.y - float(it.y) - TREE_SPRITE_OFFSET.y + float(it.h) * 0.1) / (float(it.h) * 0.42)
 		elif kind == "pond":
-			dx /= 0.94
-			dy /= 0.94
+			dx = (pos.x - float(it.x) - POND_SPRITE_OFFSET.x) / (float(it.w) * 0.5)
+			dy = (pos.y - float(it.y) - POND_SPRITE_OFFSET.y) / (float(it.h) * 0.5)
 		if dx * dx + dy * dy <= 1.0:
 			return String(it.id)
 	return ""
@@ -1508,6 +1520,122 @@ func drag_item(id: String, delta_world: Vector2) -> bool:
 	if it.is_empty():
 		return false
 	return sim.move_item(id, float(it.x) + delta_world.x, float(it.y) + delta_world.y)
+
+
+func begin_drag(id: String) -> bool:
+	var it: Dictionary = sim.find_item(id)
+	if it.is_empty():
+		return false
+	drag_id = id
+	drag_origin = Vector2(float(it.x), float(it.y))
+	drag_target = drag_origin
+	drag_valid = _placement_valid(drag_id, drag_target)
+	return true
+
+
+func update_drag(target_center: Vector2) -> void:
+	if drag_id == "":
+		return
+	var it: Dictionary = sim.find_item(drag_id)
+	if it.is_empty():
+		return
+	var b: Dictionary = sim.yard.bounds
+	var hw: float = float(it.w) * 0.5
+	var hh: float = float(it.h) * 0.5
+	drag_target = Vector2(
+		clampf(target_center.x, float(b.x) + hw, float(b.x) + float(b.w) - hw),
+		clampf(target_center.y, float(b.y) + hh + 30.0, float(b.y) + float(b.h) - hh - 34.0)
+	)
+	drag_valid = _placement_valid(drag_id, drag_target)
+
+
+func clear_drag() -> void:
+	drag_id = ""
+	drag_valid = true
+
+
+func commit_drag() -> bool:
+	if drag_id == "" or not drag_valid:
+		return false
+	var ok: bool = sim.move_item(drag_id, drag_target.x, drag_target.y)
+	clear_drag()
+	return ok
+
+
+func _placement_valid(id: String, c: Vector2) -> bool:
+	## 摆放合法性：庭院边界内、不压房屋/栅栏/石板主路、不与任何其它物件重叠
+	var me: Dictionary = sim.find_item(id)
+	if me.is_empty():
+		return false
+	var w: float = float(me.w)
+	var h: float = float(me.h)
+	var r := Rect2(c.x - w * 0.42, c.y - h * 0.36, w * 0.84, h * 0.72)
+	# 房屋与小屋门前
+	if r.intersects(Rect2(430.0, 80.0, 440.0, 430.0)):
+		return false
+	# 前景木栅栏带
+	if r.end.y > 904.0 and r.position.y < 1012.0:
+		return false
+	# 外栅栏与扩张边界内侧
+	var yr: Rect2 = yard_rect()
+	if r.position.x < yr.position.x + 18.0 or r.end.x > yr.end.x - 18.0:
+		return false
+	if r.end.y > yr.end.y - 44.0:
+		return false
+	# 与其它物件重叠检测（留 6px 间隙）
+	for it in (sim.yard.get("items", []) as Array):
+		if String(it.id) == id:
+			continue
+		var iw: float = float(it.w)
+		var ih: float = float(it.h)
+		var cx: float = float(it.x)
+		var cy: float = float(it.y)
+		if String(it.kind) == "pond":
+			cx += POND_SPRITE_OFFSET.x
+			cy += POND_SPRITE_OFFSET.y
+			iw *= 0.9
+			ih *= 0.82
+		elif String(it.kind) == "tree":
+			cx += TREE_SPRITE_OFFSET.x
+			cy += TREE_SPRITE_OFFSET.y
+			iw *= 0.68
+			ih *= 0.54
+		elif String(it.kind) == "bed":
+			iw *= 0.97
+			ih *= 0.95
+		var other := Rect2(cx - iw * 0.5 - 6.0, cy - ih * 0.5 - 6.0, iw + 12.0, ih + 12.0)
+		if r.intersects(other):
+			return false
+	return true
+
+
+func _draw_drag_overlay() -> void:
+	if drag_id == "":
+		return
+	var it: Dictionary = sim.find_item(drag_id)
+	if it.is_empty():
+		return
+	var w: float = float(it.w)
+	var h: float = float(it.h)
+	var col := Color("#54e06a") if drag_valid else Color("#ef4d4d")
+	# 下方落点区域：绿色可放 / 红色被挡（整块半透明底 + 地面实心条 + 粗描边）
+	var zone := Rect2(drag_target.x - w * 0.5, drag_target.y - h * 0.46, w, h * 0.94)
+	draw_rect(zone, Color(col.r, col.g, col.b, 0.30))
+	draw_rect(zone, col, false, 5.0)
+	var foot := Rect2(drag_target.x - w * 0.46, drag_target.y + h * 0.30, w * 0.92, 12.0)
+	draw_rect(foot, col)
+	draw_rect(Rect2(foot.position.x, foot.position.y, foot.size.x, 3.0), Color(1, 1, 1, 0.45))
+	# 被拖物件虚化显示（半透明）
+	var cur: int = sim.season_index()
+	var tex: Texture2D
+	if String(it.kind) == "bed":
+		tex = BED_TEX[cur]
+	elif String(it.kind) == "pond":
+		tex = POND_TEX[cur]
+	else:
+		tex = TREE_TEX[cur]
+	var ghost_col := Color(1.0, 1.0, 1.0, 0.58)
+	draw_texture_rect(tex, Rect2(drag_target.x - w * 0.5, drag_target.y - h * 0.5, w, h), false, ghost_col)
 
 
 func _draw_inside() -> void:

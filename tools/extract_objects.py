@@ -113,6 +113,46 @@ def trim_rgba(rgba: np.ndarray, pad: int = 2):
     y0, y1 = max(0, int(ys.min()) - pad), min(rgba.shape[0], int(ys.max()) + pad)
     return rgba[y0:y1, x0:x1], x0, y0
 
+def pond_raw_mask(roi: np.ndarray) -> np.ndarray:
+    """池塘原始连通域（未做开运算），用于把基础层里的石边彻底清干净。"""
+    r, g, b = roi[..., 0].astype(int), roi[..., 1].astype(int), roi[..., 2].astype(int)
+    water = (b > r + 25) & (b >= g - 10)
+    grey = (np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b) < 55) & (r > 70) & (r < 230)
+    tan_stone = (r > 120) & (r <= g + 45) & (r >= b + 20) & (g >= b + 10) & (r < 230)
+    dark = (r < 95) & (g < 95) & (b < 95)
+    mask = water | grey | tan_stone | dark
+    lab, _ = ndimage.label(mask)
+    seed = lab[roi.shape[0] // 2, roi.shape[1] // 2]
+    if seed <= 0:
+        return np.zeros(roi.shape[:2], bool)
+    core = ndimage.binary_fill_holes(lab == seed)
+    return ndimage.binary_dilation(core, iterations=4)
+
+
+def pond_core_mask(roi: np.ndarray) -> np.ndarray:
+    """精确分割池塘（水面 + 石围边 + 睡莲），排除草地/花丛/木栅栏。"""
+    r, g, b = roi[..., 0].astype(int), roi[..., 1].astype(int), roi[..., 2].astype(int)
+    water = (b > r + 25) & (b >= g - 10)
+    grey = (np.maximum(np.maximum(r, g), b) - np.minimum(np.minimum(r, g), b) < 55) & (r > 70) & (r < 230)
+    tan_stone = (r > 120) & (r <= g + 45) & (r >= b + 20) & (g >= b + 10) & (r < 230)
+    dark = (r < 95) & (g < 95) & (b < 95)
+    mask = water | grey | tan_stone | dark
+    lab, _ = ndimage.label(mask)
+    seed = lab[roi.shape[0] // 2, roi.shape[1] // 2]
+    if seed <= 0:
+        return np.zeros(roi.shape[:2], bool)
+    core = ndimage.binary_fill_holes(lab == seed)
+    core = ndimage.binary_opening(core, iterations=4)   # 去掉伸出的草叶毛刺
+    core = ndimage.binary_closing(core, iterations=3)
+    core = ndimage.binary_fill_holes(core)
+    lab2, _ = ndimage.label(core)
+    vals, cnts = np.unique(lab2[lab2 > 0], return_counts=True)
+    if len(vals) == 0:
+        return np.zeros(roi.shape[:2], bool)
+    core = lab2 == vals[np.argmax(cnts)]
+    return ndimage.binary_dilation(core, iterations=2)
+
+
 def fence_front_mask(rgb: np.ndarray) -> np.ndarray:
     """从底图最下沿抠出木栅栏（只保留木桩/横栏与深色描边），其余透明。"""
     r, g, b = rgb[..., 0].astype(int), rgb[..., 1].astype(int), rgb[..., 2].astype(int)
@@ -133,6 +173,7 @@ def main():
     TREE_CX, TREE_X0, TREE_X1, TREE_Y0, TREE_Y1 = 1622.0, 1432.0, 1812.0, 42.0, 360.0
 
     tree_alpha_ref = None
+    pond_alpha_ref = None
     for season in ["spring", "summer", "autumn", "winter"]:
         rgb = np.array(Image.open(ROOT / "art_src" / f"garden_{season}.png").convert("RGB"))
         tile = grass_tile_for(season)
@@ -156,19 +197,23 @@ def main():
                 m = rounded_rect_mask(hy1 - hy0, hx1 - hx0, 1, 1.0)
                 holes.append((hx0, hy0, hx1, hy1, m))
 
-        # 2) 鱼池精灵：椭圆蒙版（含石围边）
+        # 2) 鱼池精灵：精确连通域轮廓（四季共用春景轮廓，避免椭圆切边与残留）
         px0, py0, px1, py1 = rect_w2t(POND_CX - POND_HW, POND_CY - POND_HH,
                                       POND_CX + POND_HW, POND_CY + POND_HH)
         pond_rgb = rgb[py0:py1, px0:px1]
-        pond_a = (ellipse_mask(pond_rgb.shape[0], pond_rgb.shape[1],
-                               (px1 - px0) * 0.462, (py1 - py0) * 0.452, 2.5) * 255).astype(np.uint8)
+        if pond_alpha_ref is None:
+            pond_alpha_ref = pond_core_mask(pond_rgb)
+            pond_hole_ref = pond_raw_mask(pond_rgb)
+        pond_core = pond_alpha_ref
+        pond_a = (feather_mask(pond_core.astype(float), 1.2) * 255).astype(np.uint8)
         pond_rgba = np.dstack([pond_rgb, pond_a])
         pond_rgba, pond_ox, pond_oy = trim_rgba(pond_rgba, 1)
         Image.fromarray(pond_rgba).save(OBJ / f"{season}_pond.png", optimize=True)
         pond_w = pond_rgba.shape[1] / SX
         pond_h = pond_rgba.shape[0] / SY
-        holes.append((px0, py0, px1, py1, ellipse_mask(py1 - py0, px1 - px0,
-                     (px1 - px0) * 0.52, (py1 - py0) * 0.51, 2.0)))
+        # 基础层回填范围比精灵再外扩 8px，彻底清掉石边残留
+        hole_pond = ndimage.binary_dilation(pond_hole_ref, iterations=12).astype(np.float32)
+        holes.append((px0, py0, px1, py1, hole_pond))
 
         # 3) 樱花树精灵：颜色连通域分割（含树干）
         tx0, ty0, tx1, ty1 = rect_w2t(TREE_X0, TREE_Y0, TREE_X1, TREE_Y1)
@@ -193,7 +238,10 @@ def main():
         fence_rgb = rgb[fy0:fy1, fx0:fx1]
         fence_a = (fence_front_mask(fence_rgb) * 255).astype(np.uint8)
         Image.fromarray(np.dstack([fence_rgb, fence_a])).save(ART / f"fence_front_{season}.png", optimize=True)
-        holes.append((fx0, fy0, fx1, fy1, np.ones((fy1 - fy0, fx1 - fx0), np.float32)))
+        hole_f = np.ones((fy1 - fy0, fx1 - fx0), np.float32)
+        gx0, _, gx1, _ = rect_w2t(1100.0, 0.0, 1208.0, 0.0)   # 保留南门石板通道
+        hole_f[:, max(0, gx0 - fx0):max(0, gx1 - fx0)] = 0.0
+        holes.append((fx0, fy0, fx1, fy1, hole_f))
         fence_world_y = fy0 / SY + GARDEN_Y
 
         # 5) 干净基础层
