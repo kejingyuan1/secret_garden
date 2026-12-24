@@ -49,7 +49,8 @@ assets/audio/            原创 3 分钟田园配乐 + 8 个原创音效（OGG�
 assets/fonts/            内嵌开源 Noto Sans SC（OFL）
 tests/                   无头自动测试：smoke / objects / yard / ui / e2e / persist / input / zoom / roads / soak
 tools/make_audio.py      原创配乐与音效合成脚本
-tools/build_new_assets.py 将 AI 洋红底精灵抠为透明 PNG、派生四季草地与道路瓦片
+tools/build_new_assets.py 将 AI 洋红底精灵抠为透明 PNG、派生秋/冬树与道路瓦片
+tools/rebuild_meadow.py 从原版底图采样纯草纹理块重建四季草地底图
 tools/make_farmer_anim.py 生成农夫迈腿/甩手/眨眼/背面逐帧精灵表
 ```
 
@@ -74,7 +75,7 @@ godot --headless --path . --export-debug "Android" build/QuillmeadGarden.apk
 
 ## 素材与版权说明
 
-- 纯草地底图与物件精灵：AI 生成（ImageGen），洋红底原图保留在 `assets/raw_gen/`（`.gdignore` 不参与打包）；`tools/build_new_assets.py` 用边缘连通域抠出透明精灵，并派生四季草地、秋/冬树与冬季池面，以及三档道路瓦片。旧整图与旧抠图产物保留在 `art_src/` 不打包。
+- 纯草地底图：从原版四季底图采样「大块平涂 + 稀疏草簇」纯草纹理块、随机镜像拼贴而成（`tools/rebuild_meadow.py`），零残留且与原画质感一致。物件精灵：AI 生成（ImageGen），洋红底原图保留在 `assets/raw_gen/`（`.gdignore` 不参与打包）；`tools/build_new_assets.py` 用边缘连通域抠出透明精灵，并派生秋/冬树与冬季池面，以及三档道路瓦片。旧整图与旧抠图产物保留在 `art_src/` 不打包。
 - 人物、锦鲤、7 种作物与幼苗/生长期贴图：AI 生成的独立像素精灵图（`assets/sprites/`）。
 - 小动物（兔子/麻雀）：程序化像素字符画生成的硬边贴图（`world.gd`），零外部素材、放大后仍清晰。
 - 粒子、落果、门、天气：`world.gd` 程序化绘制。
