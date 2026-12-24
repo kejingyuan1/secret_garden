@@ -6,12 +6,6 @@ const MEADOW_SPRING := preload("res://assets/art/meadow_spring.jpg")
 const MEADOW_SUMMER := preload("res://assets/art/meadow_summer.jpg")
 const MEADOW_AUTUMN := preload("res://assets/art/meadow_autumn.jpg")
 const MEADOW_WINTER := preload("res://assets/art/meadow_winter.jpg")
-const FENCE_FRONT := [
-	preload("res://assets/art/fence_front_spring.png"),
-	preload("res://assets/art/fence_front_summer.png"),
-	preload("res://assets/art/fence_front_autumn.png"),
-	preload("res://assets/art/fence_front_winter.png"),
-]
 const BED_TEX := [
 	preload("res://assets/objects/b_bed.png"),
 	preload("res://assets/objects/b_bed.png"),
@@ -480,7 +474,8 @@ func poke_prop(pos: Vector2) -> String:
 			return "石灯叮了一声。" if kind == "sparkle" else "花丛里飘起花瓣。"
 	# 篱笆（上下边缘）
 	var yr: Rect2 = yard_rect()
-	if pos.y >= 915.0 and pos.y <= 1005.0 and not (pos.x > 1108.0 and pos.x < 1200.0):
+	var fy: float = yard_rect().end.y - 88.0
+	if pos.y >= fy and pos.y <= fy + 88.0 and not (pos.x > 1104.0 and pos.x < 1208.0):
 		for k in 4:
 			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-6.0, 6.0)))
 		walk_to(Vector2(pos.x, 958.0))
@@ -1309,24 +1304,90 @@ func _draw_outside() -> void:
 
 
 func player_is_behind_fence() -> bool:
-	## Y 排序判据：脚底 y 小于前景栅栏中心时，栅栏遮挡人物下半身
-	return float(player.pos.y) < 960.0
+	## Y 排序判据：脚底 y 小于当前底部前景栅栏中心时，栅栏遮挡人物下半身
+	return float(player.pos.y) < yard_rect().end.y - 45.0
+
+
+func _fence_palette() -> Dictionary:
+	var wood := Color("#b8783f")
+	var light := Color("#d99a5c")
+	var outline := Color("#4a2e1a")
+	match sim.season_name():
+		"Summer":
+			wood = Color("#a86d38"); light = Color("#cb8c50")
+		"Autumn":
+			wood = Color("#c07a38"); light = Color("#e0a25a")
+		"Winter":
+			wood = Color("#a87448"); light = Color("#c99a6c")
+	if int(sim.yard_level) >= 3:
+		light = light.lightened(0.08)
+	return {"wood": wood, "light": light, "outline": outline}
+
+
+func _draw_fence_post(cx: float, top_y: float, w: float, h: float, pal: Dictionary, snow: float) -> void:
+	## 像素尖顶木桩：深描边 + 木色 + 高光 + 钉点 + 冬季积雪
+	var x: float = cx - w * 0.5
+	draw_rect(Rect2(cx - 3.5, top_y - 2.0, 7.0, 10.0), pal.outline)
+	draw_rect(Rect2(cx - 2.0, top_y, 4.0, 8.0), pal.light)
+	draw_rect(Rect2(cx - w * 0.34 - 2.0, top_y + 6.0, w * 0.68 + 4.0, 10.0), pal.outline)
+	draw_rect(Rect2(cx - w * 0.34, top_y + 8.0, w * 0.68, 8.0), pal.wood)
+	draw_rect(Rect2(x - 2.0, top_y + 12.0, w + 4.0, h - 12.0), pal.outline)
+	draw_rect(Rect2(x, top_y + 14.0, w, h - 14.0), pal.wood)
+	draw_rect(Rect2(x + 2.0, top_y + 16.0, maxf(2.0, w * 0.22), h - 18.0), pal.light)
+	draw_rect(Rect2(cx - 2.0, top_y + h * 0.56, 4.0, 4.0), pal.outline)
+	if snow > 0.03:
+		draw_rect(Rect2(cx - w * 0.30, top_y + 6.0, w * 0.60, 4.0), Color(1.0, 1.0, 1.0, 0.85 * snow))
+
+
+func _draw_fence_rail(x0: float, x1: float, y: float, pal: Dictionary) -> void:
+	if x1 <= x0:
+		return
+	draw_rect(Rect2(x0, y - 2.0, x1 - x0, 12.0), pal.outline)
+	draw_rect(Rect2(x0, y, x1 - x0, 8.0), pal.wood)
+	draw_rect(Rect2(x0, y + 1.0, x1 - x0, 2.0), pal.light)
+
+
+func _draw_front_fence_strip(yr: Rect2) -> void:
+	## 程序化底部前景栅栏 + 南门（完全替代旧抠图，零残边）
+	var pal: Dictionary = _fence_palette()
+	var snow: float = snow_amount()
+	var top_y: float = yr.end.y - 88.0
+	var h: float = 54.0
+	# 南门地面通道：与道路层使用完全相同的 32px 瓦片，无接缝无残边
+	var road_tex: Texture2D = ROAD_TEX[clampi(sim.attr_level("road"), 1, 3) - 1]
+	for gx in 3:
+		for gy in 2:
+			draw_texture_rect(road_tex, Rect2(1104.0 + float(gx) * 32.0, top_y + 14.0 + float(gy) * 32.0, 32.0, 32.0), false)
+	for seg in [[yr.position.x, 1100.0], [1210.0, yr.end.x]]:
+		_draw_fence_rail(float(seg[0]), float(seg[1]), top_y + 20.0, pal)
+		_draw_fence_rail(float(seg[0]), float(seg[1]), top_y + 48.0, pal)
+	for x in range(int(yr.position.x) + 14, int(yr.end.x), 38):
+		if x > 1080.0 and x < 1230.0:
+			continue
+		_draw_fence_post(float(x), top_y, 16.0, h, pal, snow)
+	_draw_fence_post(1092.0, top_y - 8.0, 22.0, h + 8.0, pal, snow)
+	_draw_fence_post(1218.0, top_y - 8.0, 22.0, h + 8.0, pal, snow)
+
+
+func _draw_side_fences(yr: Rect2) -> void:
+	## 庭院左右围合栅栏，随庭院等级自动向下延伸
+	var pal: Dictionary = _fence_palette()
+	var snow: float = snow_amount()
+	var top_y: float = yr.position.y + 40.0
+	var bot_y: float = yr.end.y - 88.0
+	for x in [yr.position.x + 18.0, yr.end.x - 18.0]:
+		draw_rect(Rect2(x - 8.0, top_y + 18.0, 16.0, bot_y - top_y - 18.0), pal.outline)
+		draw_rect(Rect2(x - 6.0, top_y + 20.0, 12.0, bot_y - top_y - 20.0), pal.wood)
+		for y in range(int(top_y), int(bot_y), 38):
+			_draw_fence_post(x, float(y), 20.0, 48.0, pal, snow)
 
 
 func _draw_depth_sorted_player_and_fence() -> void:
 	## Y 排序：脚底 y 小于前景栅栏中心时人在栅栏后（被栅栏遮挡），否则人在栅栏前
-	var cur: int = sim.season_index()
-	var prev: int = (cur + 3) % 4
-	var k: float = sim.in_transition()
-	var fr := Rect2(GARDEN.position.x, 915.0, GARDEN.size.x, 90.0)
 	var player_behind: bool = player_is_behind_fence()
 	if player_behind:
 		_draw_player_at(player.pos, int(player.facing), bool(player.walking), 1.0, float(player.phase))
-	if k < 1.0:
-		draw_texture_rect(FENCE_FRONT[prev], fr, false, Color(1.0, 1.0, 1.0, 1.0 - k))
-		draw_texture_rect(FENCE_FRONT[cur], fr, false, Color(1.0, 1.0, 1.0, k))
-	else:
-		draw_texture_rect(FENCE_FRONT[cur], fr, false)
+	_draw_front_fence_strip(yard_rect())
 	if not player_behind:
 		_draw_player_at(player.pos, int(player.facing), bool(player.walking), 1.0, float(player.phase))
 
@@ -1369,55 +1430,6 @@ func _draw_yard_extension(yr: Rect2) -> void:
 			_px_circle(p + Vector2(5.0, 3.0), 4.0, fc)
 	if snow > 0.03:
 		draw_rect(ext, Color(0.95, 0.98, 1.0, 0.55 * snow))
-	_draw_yard_fence(yr)
-
-
-func _draw_yard_seam(yr: Rect2) -> void:
-	## 覆盖原底图的最下沿木栅栏，让旧边界自然过渡到扩建区
-	var band := Rect2(GARDEN.position.x + 6.0, 1006.0, GARDEN.size.x - 12.0, 34.0)
-	var season: String = sim.season_name()
-	var grass := Color("#7fcf3f")
-	if season == "Summer":
-		grass = Color("#7ec72c")
-	elif season == "Autumn":
-		grass = Color("#d9b120")
-	elif season == "Winter":
-		grass = Color("#e7edf5")
-	draw_rect(band, grass)
-	# 保留南门石板通道
-	draw_rect(Rect2(1108.0, 1006.0, 92.0, 34.0), Color("#f2c46a"))
-	draw_rect(Rect2(1108.0, 1006.0, 92.0, 34.0), Color("#d9a552"), false, 2.0)
-
-
-func _draw_yard_fence(yr: Rect2) -> void:
-	## 外栅栏：跟随庭院等级外移，按围栏等级换色（未来可切换为自由围栏段）
-	var lv: int = int(sim.yard_level)
-	var wood := Color("#b57a42")
-	var wood_light := Color("#d89c5c")
-	var outline := Color("#4f321c")
-	if lv >= 4:
-		wood = Color("#9c6d44"); wood_light = Color("#c69562")
-	elif lv >= 3:
-		wood = Color("#c28048"); wood_light = Color("#e0a566")
-	var step: float = 26.0
-	var h: float = 34.0
-	var thick: float = 10.0
-	# 底部横栏（中间留门）
-	var y: float = yr.end.y - h
-	for x in range(int(yr.position.x), int(yr.end.x), int(step)):
-		if x > 1100.0 and x < 1210.0:
-			continue
-		draw_rect(Rect2(float(x) - 2.0, y - 2.0, thick + 4.0, h + 4.0), outline)
-		draw_rect(Rect2(float(x), y, thick, h), wood)
-		draw_rect(Rect2(float(x) + 1.0, y + 2.0, 3.0, h - 6.0), wood_light)
-	draw_rect(Rect2(yr.position.x, y + 9.0, 1100.0 - yr.position.x, 5.0), wood)
-	draw_rect(Rect2(1210.0, y + 9.0, yr.end.x - 1210.0, 5.0), wood)
-	# 左右两根纵栏（扩建段）
-	for x in [yr.position.x, yr.end.x - thick]:
-		for sy in range(1006, int(yr.end.y), int(step)):
-			draw_rect(Rect2(x - 2.0, float(sy) - 2.0, thick + 4.0, h + 4.0), outline)
-			draw_rect(Rect2(x, float(sy), thick, h), wood)
-			draw_rect(Rect2(x + 1.0, float(sy) + 2.0, 3.0, h - 6.0), wood_light)
 
 
 func _draw_garden_bg(yr: Rect2) -> void:
@@ -1443,6 +1455,7 @@ func _draw_garden_bg(yr: Rect2) -> void:
 		_draw_yard_extension(yr)
 	_draw_roads()
 	_draw_objects(prev, cur, k)
+	_draw_side_fences(yr)
 
 
 func road_tile_rect(col: int, row: int) -> Rect2:
@@ -1468,7 +1481,7 @@ func paint_road_at(pos: Vector2, add: bool) -> bool:
 		# 不允许把道路铺在小屋/前景栅栏上，但允许覆盖可移动物件（用户可自行移开）
 		if r.intersects(Rect2(cottage_center() - Vector2(180.0, 165.0), Vector2(360.0, 330.0))):
 			return false
-		if r.intersects(Rect2(GARDEN.position.x, 904.0, GARDEN.size.x, 108.0)) \
+		if r.intersects(Rect2(yr.position.x, yr.end.y - 98.0, yr.size.x, 108.0)) \
 			and not (r.get_center().x > 1100.0 and r.get_center().x < 1210.0):
 			return false
 	return sim.toggle_road(cell.x, cell.y, add)
@@ -1633,11 +1646,12 @@ func _placement_valid(id: String, c: Vector2) -> bool:
 		var ch: Vector2 = cottage_center()
 		if r.intersects(Rect2(ch.x - 186.0, ch.y - 171.0, 372.0, 342.0)):
 			return false
+	var yr: Rect2 = yard_rect()
 	# 前景木栅栏带
-	if r.end.y > 904.0 and r.position.y < 1012.0:
+	var fy: float = yr.end.y - 88.0
+	if r.end.y > fy - 10.0 and r.position.y < fy + 98.0:
 		return false
 	# 外栅栏与扩张边界内侧
-	var yr: Rect2 = yard_rect()
 	if r.position.x < yr.position.x + 18.0 or r.end.x > yr.end.x - 18.0:
 		return false
 	if r.end.y > yr.end.y - 44.0:
