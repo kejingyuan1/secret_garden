@@ -36,6 +36,7 @@ var shop_rects: Array = []
 var order_rects: Array = []
 var bag_rects: Array = []
 var zoom_rects: Array = []
+var road_rects: Array = []
 var dialog: Dictionary = {}
 
 
@@ -86,6 +87,11 @@ func _build_rects() -> void:
 	_build_zoom_rects()
 
 
+func _road_tool_box() -> Rect2:
+	var vp: Vector2 = _vp()
+	return Rect2(vp.x - 340.0, vp.y - 226.0, 300.0, 86.0)
+
+
 func _build_zoom_rects() -> void:
 	var zb: Rect2 = _zoom_box()
 	zoom_rects.clear()
@@ -95,6 +101,23 @@ func _build_zoom_rects() -> void:
 			"rect": Rect2(zb.position.x + 20.0 + float(i) * 90.0, zb.position.y + 12.0, 76.0, 62.0),
 			"id": zids[i],
 		})
+	var rb: Rect2 = _road_tool_box()
+	road_rects.clear()
+	var rids := ["road_paint", "road_erase", "road_done"]
+	for i in 3:
+		road_rects.append({
+			"rect": Rect2(rb.position.x + 20.0 + float(i) * 90.0, rb.position.y + 12.0, 76.0, 62.0),
+			"id": rids[i],
+		})
+
+
+func hit_road_tool(pos: Vector2) -> String:
+	if road_rects.is_empty():
+		_build_zoom_rects()
+	for b in road_rects:
+		if (b.rect as Rect2).has_point(pos):
+			return String(b.id)
+	return ""
 
 
 func _ensure_layout() -> void:
@@ -285,6 +308,7 @@ func _draw() -> void:
 	_draw_journal()
 
 	_draw_zoom_box()
+	_draw_road_tool()
 	_draw_overlay()
 	_draw_dialog()
 
@@ -416,11 +440,11 @@ func _draw_shop() -> void:
 				right = "扩到 Lv.%d · %d金" % [sim.yard_level + 1, int(nxt.cost)]
 				right_col = Color("#ffe08a") if sim.coins >= int(nxt.cost) else Color("#8a7a55")
 		else:
-			title = "围栏规划 · 大地图入口"
-			note = "自由圈地 / 多人庭院预留"
+			title = "道路规划 · 自由铺路"
+			note = "任意划分道路 · 围栏入口预留"
 			bg = Color("#1c2a30")
 			border = Color("#4a6a78")
-			right = "查看 ›"
+			right = "规划 ›"
 			right_col = Color("#9ad1f0")
 		draw_rect(r, bg)
 		draw_rect(r, border, false, 2.0)
@@ -491,6 +515,53 @@ func _draw_zoom_box() -> void:
 				draw_rect(Rect2(hx1 - bw, hy1 - th, bw, th), col)
 				draw_rect(Rect2(hx1 - th, hy1 - bw, th, bw), col)
 				draw_rect(Rect2(c.x - 4.0, c.y - 4.0, 8.0, 8.0), col)
+
+
+func _draw_road_tool() -> void:
+	## 道路规划模式：像素木牌工具条（铺路 / 铲路 / 完成）
+	if main == null or String(main.road_edit_mode) == "":
+		return
+	var rb: Rect2 = _road_tool_box()
+	draw_rect(rb.grow(3.0), Color("#1d140c"))
+	draw_rect(rb, Color("#6b4226"))
+	draw_rect(Rect2(rb.position.x, rb.position.y, rb.size.x, 4.0), Color("#8a5a34"))
+	draw_rect(Rect2(rb.position.x, rb.end.y - 5.0, rb.size.x, 5.0), Color("#4e2f1a"))
+	for nail in [rb.position + Vector2(8.0, 8.0), Vector2(rb.end.x - 12.0, rb.position.y + 8.0),
+			Vector2(rb.position.x + 8.0, rb.end.y - 12.0), rb.end - Vector2(12.0, 12.0)]:
+		draw_rect(Rect2(nail.x, nail.y, 5.0, 5.0), Color("#2a1b10"))
+		draw_rect(Rect2(nail.x + 1.0, nail.y + 1.0, 3.0, 3.0), Color("#d9a85a"))
+	var mode: String = String(main.road_edit_mode)
+	for b in road_rects:
+		var r: Rect2 = b.rect
+		var id: String = String(b.id)
+		var active: bool = (id == "road_paint" and mode == "paint") or (id == "road_erase" and mode == "erase")
+		draw_rect(r.grow(2.0), Color("#1d140c"))
+		draw_rect(r, Color("#4f8a4a") if active else Color("#9a6338"))
+		draw_rect(Rect2(r.position.x + 3.0, r.position.y + 3.0, r.size.x - 6.0, 3.0),
+			Color("#8fdc5a") if active else Color("#c38b52"))
+		draw_rect(Rect2(r.position.x + 3.0, r.end.y - 8.0, r.size.x - 6.0, 5.0),
+			Color("#33662f") if active else Color("#6e4526"))
+		var c: Vector2 = r.get_center()
+		match id:
+			"road_paint":
+				# 像素土路方块 + 加号
+				draw_rect(Rect2(c.x - 14.0, c.y - 12.0, 28.0, 24.0), Color("#4a321c"))
+				draw_rect(Rect2(c.x - 12.0, c.y - 10.0, 24.0, 20.0), Color("#eec476"))
+				draw_rect(Rect2(c.x - 6.0, c.y - 14.0, 12.0, 5.0), Color("#fff4d6"))
+				draw_rect(Rect2(c.x - 2.5, c.y - 7.0, 5.0, 14.0), Color("#fff4d6"))
+			"road_erase":
+				# 像素铲子
+				draw_rect(Rect2(c.x - 3.0, c.y - 16.0, 6.0, 19.0), Color("#7b4a26"))
+				draw_rect(Rect2(c.x - 9.0, c.y - 19.0, 18.0, 6.0), Color("#c99a5a"))
+				draw_rect(Rect2(c.x - 10.0, c.y + 2.0, 20.0, 14.0), Color("#3b3a38"))
+				draw_rect(Rect2(c.x - 8.0, c.y + 4.0, 16.0, 10.0), Color("#b8c4cc"))
+			"road_done":
+				# 像素绿色对勾
+				draw_rect(Rect2(c.x - 16.0, c.y - 2.0, 9.0, 7.0), Color("#d8ffae"))
+				draw_rect(Rect2(c.x - 9.0, c.y + 4.0, 8.0, 7.0), Color("#d8ffae"))
+				draw_rect(Rect2(c.x - 3.0, c.y - 6.0, 8.0, 7.0), Color("#d8ffae"))
+				draw_rect(Rect2(c.x + 3.0, c.y - 14.0, 9.0, 8.0), Color("#d8ffae"))
+				draw_rect(Rect2(c.x + 10.0, c.y - 18.0, 9.0, 7.0), Color("#d8ffae"))
 
 
 func _pixel_magnifier(c: Vector2, rad: float, col: Color) -> void:

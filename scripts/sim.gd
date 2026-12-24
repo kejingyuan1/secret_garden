@@ -14,7 +14,10 @@ const RIPE_KEEP_DAYS := 6.0      # 成熟后 6 天不收会枯萎
 const MAX_LOG := 6
 const MAX_DAYS_PER_FRAME := 20   # 单帧最多结算天数（防止卡顿后一次性结算爆量）
 const SAVE_PATH := "user://quillmead_save.json"
-const SAVE_VERSION := 5
+const SAVE_VERSION := 6
+const ROAD_TILE := 32.0              # 道路瓦片边长（世界像素，便于精确对齐菜畦缝隙）
+const COTTAGE_HOME := Vector2(620.0, 250.0)
+const COTTAGE_SIZE := Vector2(360.0, 330.0)
 
 const START_COINS := 25
 const START_HEARTS := 5
@@ -172,7 +175,57 @@ func _default_items(plot_count: int) -> Array:
 		"x": POND_HOME.x, "y": POND_HOME.y, "w": POND_SIZE.x, "h": POND_SIZE.y})
 	out.append({"id": "tree", "kind": "tree", "plot": -1,
 		"x": TREE_HOME.x, "y": TREE_HOME.y, "w": TREE_SIZE.x, "h": TREE_SIZE.y})
+	out.append({"id": "cottage", "kind": "cottage", "plot": -1,
+		"x": COTTAGE_HOME.x, "y": COTTAGE_HOME.y, "w": COTTAGE_SIZE.x, "h": COTTAGE_SIZE.y})
 	return out
+
+
+func default_roads() -> Dictionary:
+	## 默认道路瓦片（稀疏字典 "col,row" -> 1），按 32px 网格精确铺在菜畦缝隙
+	var d := {}
+	# 小屋门前路（x≈616..648）
+	for row in range(12, 30):
+		d["%d,%d" % [7, row]] = 1
+	# 菜畦间两条竖路（x≈1032..1064、1224..1256）
+	for row in range(6, 30):
+		d["%d,%d" % [20, row]] = 1
+		d["%d,%d" % [26, row]] = 1
+	# 菜畦间两条横路（y≈520..552、682..714）
+	for col in range(7, 31):
+		d["%d,%d" % [col, 15]] = 1
+		d["%d,%d" % [col, 20]] = 1
+	# 小屋门前接横向主路
+	for col in range(7, 21):
+		d["%d,%d" % [col, 15]] = 1
+	# 南门石板通道（x≈1108..1172）
+	for row in range(27, 30):
+		for col in range(22, 25):
+			d["%d,%d" % [col, row]] = 1
+	# 鱼池前连接小路
+	for col in range(27, 31):
+		d["%d,%d" % [col, 23]] = 1
+	return d
+
+
+func road_tile_key(col: int, row: int) -> String:
+	return "%d,%d" % [col, row]
+
+
+func toggle_road(col: int, row: int, add: bool) -> bool:
+	## 铺设/铲除道路瓦片，返回状态是否发生变化
+	var roads: Dictionary = yard.get("roads", {})
+	var key: String = road_tile_key(col, row)
+	if add:
+		if roads.has(key):
+			return false
+		roads[key] = 1
+	else:
+		if not roads.has(key):
+			return false
+		roads.erase(key)
+	yard["roads"] = roads
+	dirty_save = true
+	return true
 
 
 func _make_yard_data(level: int, keep_items: Array = []) -> Dictionary:
@@ -200,8 +253,9 @@ func _make_yard_data(level: int, keep_items: Array = []) -> Dictionary:
 		},
 		"attributes": (spec.attrs as Dictionary).duplicate(),
 		"items": items,
+		"roads": default_roads(),
 		"plots": int(spec.plots),
-		"layout_version": 2,
+		"layout_version": 3,
 		"owner": "local",
 		"multiplayer": false,
 	}
@@ -774,7 +828,7 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> bool:
 	## 兼容 v1/v2 旧档：能读就迁移，读不出就调用方回退新档
 	var ver: int = int(data.get("version", 0))
-	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4 and ver != 5:
 		return false
 	var raw_plots = data.get("plots", [])
 	if typeof(raw_plots) != TYPE_ARRAY:

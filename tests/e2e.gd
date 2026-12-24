@@ -53,8 +53,8 @@ func _run() -> void:
 	print("[5] feed_timer=", snappedf(w.feed_timer, 0.1), " fed=", main.sim.counters.fed)
 
 	# 点屋门 → 走过去 → 开门 → 弹框确认
-	var clicked: bool = w.door_hit(w.DOOR_TAP.get_center())
-	main._on_click(w.DOOR_TAP.get_center())
+	var clicked: bool = w.door_hit(w.door_tap().get_center())
+	main._on_click(w.door_tap().get_center())
 	await process_frame
 	print("[6] door_hit=", clicked, " walking=", w.player.walking, " path_len=", (w.player.path as Array).size())
 	var frames := 0
@@ -73,7 +73,7 @@ func _run() -> void:
 	print("[8] cancel door: mode=", w.mode, " door_open=", snappedf(w.door_open, 0.01))
 
 	# 再点门 → 选"进入小屋"
-	main._on_click(w.DOOR_TAP.get_center())
+	main._on_click(w.door_tap().get_center())
 	frames = 0
 	while main.hud.dialog.is_empty() and frames < 4000:
 		await process_frame

@@ -27,6 +27,7 @@ var press_time: float = 0.0
 var press_triggered: bool = false
 var press_world_offset := Vector2.ZERO
 var pending_place: Dictionary = {}
+var road_edit_mode: String = ""      # "" | "paint" | "erase"
 var last_vp_size := Vector2.ZERO
 var camera_pan := Vector2.ZERO
 
@@ -223,6 +224,9 @@ func _on_back_pressed() -> void:
 			pending_place = {}
 			world.clear_drag()
 		return
+	if road_edit_mode != "":
+		road_edit_mode = ""
+		return
 	if sim.result != "" and not sim.result_ack:
 		return
 	hud.show_dialog("要离开花园吗？", "进度已自动保存，下次打开可继续经营。", [
@@ -315,7 +319,7 @@ func _begin_press(screen_pos: Vector2) -> void:
 	press_item = ""
 	press_time = 0.0
 	press_triggered = false
-	if not hud.dialog.is_empty() or sim.result != "" or world.mode != "outside":
+	if not hud.dialog.is_empty() or sim.result != "" or world.mode != "outside" or road_edit_mode != "":
 		return
 	var local: Vector2 = world.to_local(screen_pos)
 	var id: String = world.item_at(local)
@@ -350,7 +354,7 @@ func _finish_item_drag() -> void:
 	if world.drag_valid:
 		pending_place = {"id": world.drag_id, "target": world.drag_target}
 		var it: Dictionary = sim.find_item(world.drag_id)
-		var nm: String = "菜畦" if String(it.kind) == "bed" else ("鱼池" if String(it.kind) == "pond" else "樱花树")
+		var nm: String = "菜畦" if String(it.kind) == "bed" else ("鱼池" if String(it.kind) == "pond" else ("小屋" if String(it.kind) == "cottage" else "樱花树"))
 		hud.show_dialog("把%s放在这里吗？" % nm, "落点显示绿色，表示此处可以摆放；确认后会保存到新位置。", [
 			{"id": "place", "label": "放在此处"},
 			{"id": "place_cancel", "label": "取消"},
@@ -421,6 +425,34 @@ func _on_click(pos: Vector2) -> void:
 				world.cancel_door()
 			audio.play("click")
 		return
+	# 1b) 道路规划模式：任意铺设/铲除道路瓦片，与底图完全解耦
+	if road_edit_mode != "":
+		var rt: String = hud.hit_road_tool(pos)
+		if rt == "road_paint":
+			road_edit_mode = "paint"
+			audio.play("click")
+			return
+		if rt == "road_erase":
+			road_edit_mode = "erase"
+			audio.play("click")
+			return
+		if rt == "road_done":
+			road_edit_mode = ""
+			sim.push_log("道路规划完成。")
+			audio.play("click")
+			return
+		if hud.hit_zoom(pos) != "":
+			pass  # 交给下方缩放控件处理
+		elif pos.x < 400.0:
+			return
+		else:
+			var wpos: Vector2 = world.to_local(pos)
+			if world.paint_road_at(wpos, road_edit_mode == "paint"):
+				sim.dirty_save = true
+				audio.play("plant" if road_edit_mode == "paint" else "click")
+			else:
+				audio.play("deny")
+			return
 	# 2) 右下角缩放控件
 	var zid: String = hud.hit_zoom(pos)
 	if zid != "":
@@ -470,7 +502,8 @@ func _on_click(pos: Vector2) -> void:
 	var sh: String = hud.hit_shop(pos)
 	if sh != "":
 		if sh == "fence":
-			_show_fence_dialog()
+			road_edit_mode = "paint"
+			sim.push_log("道路规划：点格子铺路，可切换铲路，完成后点绿色对勾。")
 			audio.play("click")
 			return
 		if sh == "yard":
@@ -616,6 +649,7 @@ func _show_fence_dialog() -> void:
 func _restart_game() -> void:
 	hud.hide_dialog()
 	pending_place = {}
+	road_edit_mode = ""
 	world.clear_drag()
 	_zoom_at(1.0, view_center())
 	sim.new_game()

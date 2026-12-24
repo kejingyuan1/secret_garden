@@ -2,10 +2,10 @@ extends Node2D
 ## 花园世界：四季像素场景（AI 精致底图）+ 动态层（作物/锦鲤/落果/风与粒子/雨）
 ## + 屋门开门进出与室内场景切换。全部坐标为 1920x1080 逻辑像素。
 
-const BASE_SPRING := preload("res://assets/art/base_spring.jpg")
-const BASE_SUMMER := preload("res://assets/art/base_summer.jpg")
-const BASE_AUTUMN := preload("res://assets/art/base_autumn.jpg")
-const BASE_WINTER := preload("res://assets/art/base_winter.jpg")
+const MEADOW_SPRING := preload("res://assets/art/meadow_spring.jpg")
+const MEADOW_SUMMER := preload("res://assets/art/meadow_summer.jpg")
+const MEADOW_AUTUMN := preload("res://assets/art/meadow_autumn.jpg")
+const MEADOW_WINTER := preload("res://assets/art/meadow_winter.jpg")
 const FENCE_FRONT := [
 	preload("res://assets/art/fence_front_spring.png"),
 	preload("res://assets/art/fence_front_summer.png"),
@@ -13,23 +13,29 @@ const FENCE_FRONT := [
 	preload("res://assets/art/fence_front_winter.png"),
 ]
 const BED_TEX := [
-	preload("res://assets/objects/spring_bed.png"),
-	preload("res://assets/objects/summer_bed.png"),
-	preload("res://assets/objects/autumn_bed.png"),
-	preload("res://assets/objects/winter_bed.png"),
+	preload("res://assets/objects/b_bed.png"),
+	preload("res://assets/objects/b_bed.png"),
+	preload("res://assets/objects/b_bed.png"),
+	preload("res://assets/objects/b_bed.png"),
 ]
 const POND_TEX := [
-	preload("res://assets/objects/spring_pond.png"),
-	preload("res://assets/objects/summer_pond.png"),
-	preload("res://assets/objects/autumn_pond.png"),
-	preload("res://assets/objects/winter_pond.png"),
+	preload("res://assets/objects/b_pond.png"),
+	preload("res://assets/objects/b_pond.png"),
+	preload("res://assets/objects/b_pond.png"),
+	preload("res://assets/objects/b_pond_winter.png"),
 ]
 const TREE_TEX := [
-	preload("res://assets/objects/spring_tree.png"),
-	preload("res://assets/objects/summer_tree.png"),
-	preload("res://assets/objects/autumn_tree.png"),
-	preload("res://assets/objects/winter_tree.png"),
+	preload("res://assets/objects/b_tree_spring.png"),
+	preload("res://assets/objects/b_tree_summer.png"),
+	preload("res://assets/objects/b_tree_autumn.png"),
+	preload("res://assets/objects/b_tree_winter.png"),
 ]
+const ROAD_TEX := [
+	preload("res://assets/objects/road_lv1.png"),
+	preload("res://assets/objects/road_lv2.png"),
+	preload("res://assets/objects/road_lv3.png"),
+]
+const COTTAGE_TEX := preload("res://assets/objects/b_cottage.png")
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
 const FARMER_SHEET := preload("res://assets/sprites/farmer_sheet.png")
 const FARMER_BACK_SHEET := preload("res://assets/sprites/farmer_back_sheet.png")
@@ -67,10 +73,10 @@ const CANOPY_CY := 190.0
 const CANOPY_RX := 160.0
 const CANOPY_RY := 95.0
 
-# 屋门（底图实测：木门宽 52 高 104）
-const DOOR_RECT := Rect2(739.0, 352.0, 52.0, 104.0)
-const DOOR_TAP := Rect2(722.0, 332.0, 86.0, 148.0)
-const DOOR_FRONT := Vector2(766.0, 474.0)
+# 屋门（相对 cottage 精灵中心；cottage 移动时门与门前站位同步跟随）
+const DOOR_RECT := Rect2(596.0, 298.0, 34.0, 76.0)
+const DOOR_TAP := Rect2(580.0, 282.0, 66.0, 108.0)
+const DOOR_FRONT := Vector2(613.0, 436.0)
 
 # 室内门（cottage_interior.png 左侧木门）
 const INSIDE_DOOR_RECT := Rect2(468.0, 440.0, 190.0, 480.0)
@@ -525,7 +531,8 @@ func _is_obstacle(p: Vector2) -> bool:
 	var tc: Vector2 = tree_center()
 	if absf(p.x - tc.x) < 22.0 and absf(p.y - tc.y) < 62.0:
 		return true
-	if p.x < 880.0 and p.y < 520.0:
+	var cc: Vector2 = cottage_center()
+	if Rect2(cc.x - 180.0, cc.y - 165.0, 360.0, 330.0).has_point(p):
 		return true
 	return false
 
@@ -649,7 +656,7 @@ func collect_fruit(idx: int) -> String:
 # ------------------------------------------------------------------ 角色与进出屋
 
 func door_hit(pos: Vector2) -> bool:
-	return mode == "outside" and DOOR_TAP.has_point(pos)
+	return mode == "outside" and door_tap().has_point(pos)
 
 
 func inside_door_hit(pos: Vector2) -> bool:
@@ -725,12 +732,12 @@ func go_to_door() -> bool:
 		return false
 	var p: Vector2 = player.pos
 	(player.path as Array).clear()
-	if p.distance_to(DOOR_FRONT) > 90.0:
+	if p.distance_to(door_front()) > 90.0:
 		(player.path as Array).append(Vector2(1050.0, 872.0))
 		(player.path as Array).append(Vector2(1050.0, 470.0))
-		(player.path as Array).append(DOOR_FRONT)
+		(player.path as Array).append(door_front())
 	else:
-		(player.path as Array).append(DOOR_FRONT)
+		(player.path as Array).append(door_front())
 	player.walking = true
 	pending_walk = "enter_door"
 	return true
@@ -844,7 +851,7 @@ func _do_switch(what: String) -> void:
 		player.facing = 1
 	else:
 		mode = "outside"
-		player.pos = DOOR_FRONT + Vector2(-4.0, 22.0)
+		player.pos = door_front() + Vector2(-4.0, 22.0)
 		player.facing = -1
 		player.walking = false
 		(player.path as Array).clear()
@@ -866,7 +873,7 @@ func enter_inside_now() -> void:
 
 func demo_open_door() -> void:
 	mode = "outside"
-	player.pos = DOOR_FRONT + Vector2(10.0, 16.0)
+	player.pos = door_front() + Vector2(10.0, 16.0)
 	player.facing = -1
 	door_open = 1.0
 	entering = false
@@ -928,6 +935,30 @@ func pond_item() -> Dictionary:
 
 func tree_item() -> Dictionary:
 	return sim.find_item("tree") if sim != null else {}
+
+
+func cottage_item() -> Dictionary:
+	return sim.find_item("cottage") if sim != null else {}
+
+
+func cottage_center() -> Vector2:
+	var it: Dictionary = cottage_item()
+	return Vector2(it.x, it.y) if not it.is_empty() else Vector2(620.0, 250.0)
+
+
+func door_rect() -> Rect2:
+	var delta: Vector2 = cottage_center() - Vector2(620.0, 250.0)
+	return Rect2(DOOR_RECT.position + delta, DOOR_RECT.size)
+
+
+func door_tap() -> Rect2:
+	var delta: Vector2 = cottage_center() - Vector2(620.0, 250.0)
+	return Rect2(DOOR_TAP.position + delta, DOOR_TAP.size)
+
+
+func door_front() -> Vector2:
+	var delta: Vector2 = cottage_center() - Vector2(620.0, 250.0)
+	return DOOR_FRONT + delta
 
 
 const POND_SPRITE_OFFSET := Vector2(0.0, 0.0)
@@ -1263,19 +1294,7 @@ func _draw() -> void:
 
 func _draw_outside() -> void:
 	var yr: Rect2 = yard_rect()
-	# 自适应宽屏：先铺满整个可见世界区域，杜绝手机两侧黑边
-	var z: float = float(main.zoom) if main != null else 1.0
-	var vis := Rect2(-position / z, get_viewport().get_visible_rect().size / z)
-	var fill := Color("#7fcf3f")
-	match sim.season_name():
-		"Summer": fill = Color("#7ec72c")
-		"Autumn": fill = Color("#d9b120")
-		"Winter": fill = Color("#e7edf5")
-	draw_rect(vis, fill)
-	draw_rect(Rect2(yr.position + Vector2(10.0, 12.0), yr.size), Color(0, 0, 0, 0.30))
-	if int(sim.yard_level) > 1:
-		_draw_yard_extension(yr)
-	_draw_garden_bg()
+	_draw_garden_bg(yr)
 	_draw_fish()
 	_draw_fruits()
 	_draw_plots()
@@ -1338,12 +1357,7 @@ func _draw_yard_extension(yr: Rect2) -> void:
 			continue
 		var pc: Color = dark if int(gp.tone) == 0 else light
 		draw_circle(Vector2(gp.x, gp.y), r, pc)
-	# 连接原庭院南门的石板路
-	var road := Rect2(1108.0, top, 92.0, yr.end.y - top)
-	draw_rect(road, path_edge)
-	draw_rect(road.grow(-6.0), path_col)
-	for sy in range(int(top) + 18, int(yr.end.y) - 10, 48):
-		draw_rect(Rect2(1114.0, float(sy), 80.0, 3.0), Color(0.0, 0.0, 0.0, 0.08))
+	# 道路由 yard.roads 瓦片层统一绘制，扩展区不再硬编码石板路
 	# 两侧花丛（像素小花）
 	for side in [GARDEN.position.x + 70.0, GARDEN.end.x - 70.0]:
 		for k in range(int(top) + 40, int(yr.end.y) - 40, 96):
@@ -1406,45 +1420,83 @@ func _draw_yard_fence(yr: Rect2) -> void:
 			draw_rect(Rect2(x + 1.0, float(sy) + 2.0, 3.0, h - 6.0), wood_light)
 
 
-func _draw_garden_bg() -> void:
+func _draw_garden_bg(yr: Rect2) -> void:
 	var cur: int = sim.season_index()
 	var prev: int = (cur + 3) % 4
 	var k: float = sim.in_transition()
-	var bases: Array = [BASE_SPRING, BASE_SUMMER, BASE_AUTUMN, BASE_WINTER]
+	var bases: Array = [MEADOW_SPRING, MEADOW_SUMMER, MEADOW_AUTUMN, MEADOW_WINTER]
+	var z: float = float(main.zoom) if main != null else 1.0
+	var vis := Rect2(-position / z, get_viewport().get_visible_rect().size / z)
+	# 宽屏自适应：先用草地纹理铺满整个可见区域（两侧无纯色边），再在 GARDEN 内按原比例精确绘制
 	if k < 1.0:
+		draw_texture_rect(bases[prev], vis, false)
+		draw_texture_rect(bases[cur], vis, false, Color(1.0, 1.0, 1.0, k))
 		draw_texture_rect(bases[prev], GARDEN, false)
 		draw_texture_rect(bases[cur], GARDEN, false, Color(1.0, 1.0, 1.0, k))
 	else:
+		draw_texture_rect(bases[cur], vis, false)
 		draw_texture_rect(bases[cur], GARDEN, false)
-	_draw_road_overlay()
+	# 庭院右下边缘轻微投影（不压暗草地）
+	draw_rect(Rect2(yr.position.x + 10.0, yr.end.y, yr.size.x, 12.0), Color(0, 0, 0, 0.25))
+	draw_rect(Rect2(yr.end.x, yr.position.y + 12.0, 10.0, yr.size.y), Color(0, 0, 0, 0.25))
+	if int(sim.yard_level) > 1:
+		_draw_yard_extension(yr)
+	_draw_roads()
 	_draw_objects(prev, cur, k)
 
 
-func _draw_road_overlay() -> void:
-	## 道路等级：Lv2 碎石点缀，Lv3 石板铺装
-	var lv: int = sim.attr_level("road")
-	if lv < 2:
-		return
-	var paths: Array = [
-		Rect2(1108.0, 232.0, 92.0, 800.0),
-		Rect2(620.0, 578.0, 490.0, 64.0),
-		Rect2(1108.0, 1006.0, 92.0, maxf(0.0, yard_rect().end.y - 1006.0)),
-	]
-	for r in paths:
-		if r.size.x <= 0.0 or r.size.y <= 0.0:
+func road_tile_rect(col: int, row: int) -> Rect2:
+	var t: float = sim.ROAD_TILE
+	return Rect2(GARDEN.position.x + float(col) * t, GARDEN.position.y + float(row) * t, t, t)
+
+
+func road_tile_at(pos: Vector2) -> Vector2i:
+	var rel: Vector2 = pos - GARDEN.position
+	var col: int = int(floor(rel.x / sim.ROAD_TILE))
+	var row: int = int(floor(rel.y / sim.ROAD_TILE))
+	return Vector2i(col, row)
+
+
+func paint_road_at(pos: Vector2, add: bool) -> bool:
+	## 任意划分道路：返回是否发生变化
+	var cell: Vector2i = road_tile_at(pos)
+	var r: Rect2 = road_tile_rect(cell.x, cell.y)
+	var yr: Rect2 = yard_rect()
+	if r.position.x < yr.position.x or r.end.x > yr.end.x or r.position.y < yr.position.y or r.end.y > yr.end.y:
+		return false
+	if add:
+		# 不允许把道路铺在小屋/前景栅栏上，但允许覆盖可移动物件（用户可自行移开）
+		if r.intersects(Rect2(cottage_center() - Vector2(180.0, 165.0), Vector2(360.0, 330.0))):
+			return false
+		if r.intersects(Rect2(GARDEN.position.x, 904.0, GARDEN.size.x, 108.0)) \
+			and not (r.get_center().x > 1100.0 and r.get_center().x < 1210.0):
+			return false
+	return sim.toggle_road(cell.x, cell.y, add)
+
+
+func _draw_roads() -> void:
+	## 道路瓦片精灵层：完全由 yard.roads 数据决定，与底图彻底解耦
+	var roads: Dictionary = sim.yard.get("roads", {})
+	var tex: Texture2D = ROAD_TEX[clampi(sim.attr_level("road"), 1, 3) - 1]
+	var yr: Rect2 = yard_rect()
+	for key in roads.keys():
+		var parts: PackedStringArray = String(key).split(",")
+		if parts.size() != 2:
 			continue
-		if lv >= 3:
-			draw_rect(r, Color("#d9b06a"))
-			draw_rect(r, Color("#9d7a4a"), false, 2.0)
-			for sy in range(int(r.position.y) + 6, int(r.end.y) - 12, 28):
-				for sx in range(int(r.position.x) + 6, int(r.end.x) - 24, 30):
-					draw_rect(Rect2(float(sx), float(sy), 24.0, 22.0), Color("#e8c88c"))
-					draw_rect(Rect2(float(sx), float(sy), 24.0, 22.0), Color("#a58250"), false, 1.0)
-		else:
-			for n in 26:
-				var px: float = r.position.x + rng_determinant(n) * r.size.x
-				var py: float = r.position.y + rng_determinant(n + 37) * r.size.y
-				draw_rect(Rect2(px, py, 5.0, 4.0), Color("#c9a064"))
+		var r: Rect2 = road_tile_rect(int(parts[0]), int(parts[1]))
+		if r.position.x < yr.position.x or r.end.x > yr.end.x or r.position.y < yr.position.y or r.end.y > yr.end.y:
+			continue
+		# 季节积雪：冬季道路覆一层薄雪
+		draw_texture_rect(tex, r, false)
+		var snow: float = snow_amount()
+		if snow > 0.03:
+			draw_rect(r, Color(0.94, 0.97, 1.0, 0.52 * snow))
+	if main != null and String(main.road_edit_mode) != "":
+		var cell: Vector2i = road_tile_at(mouse_local)
+		var r2: Rect2 = road_tile_rect(cell.x, cell.y)
+		var col := Color("#54e06a") if String(main.road_edit_mode) == "paint" else Color("#ef4d4d")
+		draw_rect(r2, Color(col.r, col.g, col.b, 0.28))
+		draw_rect(r2, col, false, 2.0)
 
 
 func rng_determinant(n: int) -> float:
@@ -1486,6 +1538,8 @@ func _draw_objects(prev: int, cur: int, k: float) -> void:
 					tex = TREE_TEX[idx]
 					sc = 1.0 + 0.08 * float(sim.attr_level("tree") - 1)
 					off = TREE_SPRITE_OFFSET * sc + Vector2(shake_dx, 0.0)
+				"cottage":
+					tex = COTTAGE_TEX
 				_:
 					continue
 			var w: float = float(it.w) * sc
@@ -1502,6 +1556,10 @@ func item_at(pos: Vector2) -> String:
 	for i in range(items.size() - 1, -1, -1):
 		var it: Dictionary = items[i]
 		var kind: String = String(it.kind)
+		if kind == "cottage":
+			if absf(pos.x - float(it.x)) <= float(it.w) * 0.5 and absf(pos.y - float(it.y)) <= float(it.h) * 0.5:
+				return String(it.id)
+			continue
 		var dx: float = (pos.x - float(it.x)) / (float(it.w) * 0.5)
 		var dy: float = (pos.y - float(it.y)) / (float(it.h) * 0.5)
 		if kind == "tree":
@@ -1570,9 +1628,11 @@ func _placement_valid(id: String, c: Vector2) -> bool:
 	var w: float = float(me.w)
 	var h: float = float(me.h)
 	var r := Rect2(c.x - w * 0.42, c.y - h * 0.36, w * 0.84, h * 0.72)
-	# 房屋与小屋门前
-	if r.intersects(Rect2(430.0, 80.0, 440.0, 430.0)):
-		return false
+	# 小屋本体禁放（小屋自身拖动时跳过）
+	if String(id) != "cottage":
+		var ch: Vector2 = cottage_center()
+		if r.intersects(Rect2(ch.x - 186.0, ch.y - 171.0, 372.0, 342.0)):
+			return false
 	# 前景木栅栏带
 	if r.end.y > 904.0 and r.position.y < 1012.0:
 		return false
@@ -1632,6 +1692,8 @@ func _draw_drag_overlay() -> void:
 		tex = BED_TEX[cur]
 	elif String(it.kind) == "pond":
 		tex = POND_TEX[cur]
+	elif String(it.kind) == "cottage":
+		tex = COTTAGE_TEX
 	else:
 		tex = TREE_TEX[cur]
 	var ghost_col := Color(1.0, 1.0, 1.0, 0.58)
@@ -1835,17 +1897,17 @@ func _draw_drop_icon(c: Vector2) -> void:
 
 func _draw_door_state() -> void:
 	# 悬停提示框
-	if DOOR_TAP.has_point(mouse_local) and fade_dir == 0 and not entering:
-		draw_rect(DOOR_RECT.grow(4.0), Color(1.0, 0.92, 0.62, 0.85), false, 3.0)
-		_px_circle(Vector2(DOOR_RECT.position.x - 16.0, DOOR_RECT.position.y + 10.0), 14.0, Color(0.08, 0.11, 0.09, 0.85))
+	if door_tap().has_point(mouse_local) and fade_dir == 0 and not entering:
+		draw_rect(door_rect().grow(4.0), Color(1.0, 0.92, 0.62, 0.85), false, 3.0)
+		_px_circle(Vector2(door_rect().position.x - 16.0, door_rect().position.y + 10.0), 14.0, Color(0.08, 0.11, 0.09, 0.85))
 		var f: Font = CN_FONT
 		var w: float = f.get_string_size("进屋", HORIZONTAL_ALIGNMENT_LEFT, -1, 16).x
-		draw_string(f, Vector2(DOOR_RECT.position.x - 16.0 - w * 0.5, DOOR_RECT.position.y + 15.0), "进屋", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe9b8"))
+		draw_string(f, Vector2(door_rect().position.x - 16.0 - w * 0.5, door_rect().position.y + 15.0), "进屋", HORIZONTAL_ALIGNMENT_LEFT, -1, 16, Color("#ffe9b8"))
 	if door_open <= 0.01:
 		return
 	# 打开的门：在底图木门位置覆盖一个暖光门洞 + 向左下推开的门板
 	var a: float = clampf(door_open, 0.0, 1.0)
-	var r := DOOR_RECT
+	var r := door_rect()
 	var inner := r.grow(-4.0)
 	draw_rect(Rect2(inner.position.x, inner.position.y + 8.0, inner.size.x, inner.size.y - 8.0), Color(0.08, 0.055, 0.035, 0.96 * a))
 	_px_ellipse(Vector2(r.position.x + r.size.x * 0.5, r.position.y + 12.0), inner.size.x * 0.5, 9.0, Color(0.08, 0.055, 0.035, 0.96 * a))
