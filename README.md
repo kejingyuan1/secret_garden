@@ -38,10 +38,19 @@
 
 ## 服务端与多账号
 
-服务端 `server/app.py`（Python 3.13 标准库 + SQLite，零第三方依赖）：
+服务端 `server/app.py`（Python 3.13 标准库 HTTP + MySQL / PyMySQL，无本地文件数据库）：
 
 ```bash
-python server/app.py --host 127.0.0.1 --port 9876
+pip install -r server/requirements.txt
+export MYSQL_HOST=127.0.0.1 MYSQL_PORT=3306 MYSQL_USER=root MYSQL_PASSWORD=... MYSQL_DB=quillmead
+python server/app.py --host 0.0.0.0 --port 9876
+```
+
+容器化一键部署（MySQL 8.0 持久化卷 + 服务端）：
+
+```bash
+cd server && cp .env.example .env && 填好密码
+docker compose up -d --build
 ```
 
 - 左上角「账号 ›」进入登录 / 注册 / 离线游玩；登录后可查看「邻里庭院」并只读预览其他园主的地块。
@@ -61,7 +70,9 @@ scripts/world_model.gd   全局世界坐标与玩家/地块/物件/房屋契约
 scripts/save_backend.gd  统一存档后端（本地分档原子写 + 云端 REST 契约 + 凭据缓存）
 scripts/cloud_client.gd  云端账号与存档 HTTP 客户端（串行请求队列、乐观锁与幂等）
 scripts/auth_ui.gd       全中文账号面板（登录/注册/离线/邻里只读预览）
-server/app.py            SQLite + 标准库 HTTP 服务端（8 张业务表 + 会话/快照）
+server/app.py            MySQL + 标准库 HTTP 服务端（8 张业务表 + 会话/快照）
+server/Dockerfile        服务端容器镜像
+server/docker-compose.yml MySQL 8.0 持久化卷 + 服务端一键部署
 scripts/audio.gd         OGG 配乐与音效播放
 scripts/main.gd          入口：缩放平移、输入分发、确认弹框、存档、截图自检模式
 assets/art/              四季纯草地底图（meadow_*.jpg，无任何路/物件）与室内底图；栅栏由 world.gd 程序化绘制

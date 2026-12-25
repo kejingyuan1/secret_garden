@@ -90,9 +90,9 @@
 | `state_snapshots` | `player_id` | `state_json`, `revision` | 客户端完整状态快照，保证 v8 全字段无损往返 |
 
 索引：`parcels(owner_id)`、`parcel_items(parcel_id)`、`houses(parcel_id, owner_id)`、`sync_log(player_id, client_nonce)` 唯一。
-规范化表与 `state_snapshots` 在同一 SQLite 事务原子提交：前者服务归属查询与未来大地图检索，后者保证玩法字段扩展时无需逐字段建表。
+规范化表与 `state_snapshots` 在同一 MySQL InnoDB 事务原子提交：前者服务归属查询与未来大地图检索，后者保证玩法字段扩展时无需逐字段建表。数据库为 MySQL（PyMySQL），不使用本地文件数据库。
 
-## 五、服务端 API（`server/app.py`，Python 标准库 + SQLite）
+## 五、服务端 API（`server/app.py`，Python 标准库 HTTP + MySQL）
 
 | 方法 | 路径 | 说明 |
 |---|---|---|
@@ -105,7 +105,7 @@
 | `PUT` | `/v1/players/{player_id}/state` | 保存本人存档；`If-Match` 不符 409，`client_nonce` 重复直接返回成功 |
 | `GET` | `/v1/players/{player_id}/parcel` | 读取对方公开地块，只读，不含经济与背包 |
 
-启动：`python server/app.py --host 127.0.0.1 --port 9876`，数据库落盘 `server/data/quillmead.db`（不入库）。
+连接参数由环境变量注入：`MYSQL_HOST / MYSQL_PORT / MYSQL_USER / MYSQL_PASSWORD / MYSQL_DB`；服务启动时自动建库建表。平台部署用 `server/Dockerfile` + `server/docker-compose.yml`（MySQL 8.0 独立持久化卷 `mysql_data`），敏感凭据从 `.env` 读取，不入库。
 
 ## 六、迁移策略
 

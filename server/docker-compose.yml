@@ -1,0 +1,38 @@
+services:
+  mysql:
+    image: mysql:8.0
+    restart: unless-stopped
+    environment:
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?请先在 .env 设置 MYSQL_ROOT_PASSWORD}
+      MYSQL_DATABASE: ${MYSQL_DB:-quillmead}
+      MYSQL_USER: ${MYSQL_USER:-quillmead}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请先在 .env 设置 MYSQL_PASSWORD}
+      TZ: Asia/Shanghai
+    command: --character-set-server=utf8mb4 --collation-server=utf8mb4_unicode_ci
+    volumes:
+      - mysql_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  app:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      MYSQL_HOST: mysql
+      MYSQL_PORT: 3306
+      MYSQL_USER: ${MYSQL_USER:-quillmead}
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?请先在 .env 设置 MYSQL_PASSWORD}
+      MYSQL_DB: ${MYSQL_DB:-quillmead}
+      HOST: 0.0.0.0
+      PORT: ${PORT:-9876}
+    ports:
+      - "${PORT:-9876}:${PORT:-9876}"
+
+volumes:
+  mysql_data:
