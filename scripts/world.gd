@@ -30,6 +30,12 @@ const ROAD_TEX := [
 	preload("res://assets/objects/road_lv3.png"),
 ]
 const COTTAGE_TEX := preload("res://assets/objects/b_cottage.png")
+const TEX_BUNNY := preload("res://assets/objects/b_bunny.png")
+const TEX_SPARROW := preload("res://assets/objects/b_sparrow.png")
+const TEX_APPLE := preload("res://assets/objects/b_apple.png")
+const TEX_PEAR := preload("res://assets/objects/b_pear.png")
+const TEX_BUSH := preload("res://assets/objects/b_bush.png")
+const TEX_FLOWERS := preload("res://assets/objects/b_flowers.png")
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
 const FARMER_SHEET := preload("res://assets/sprites/farmer_sheet.png")
 const FARMER_BACK_SHEET := preload("res://assets/sprites/farmer_back_sheet.png")
@@ -102,6 +108,7 @@ var tree_shake: float = 0.0
 var mouse_local := Vector2(-1.0, -1.0)
 var door_confirm_pending: bool = false
 var ext_patches: Array = []
+var decor_spots: Array = []
 # 长按拖动摆放状态
 var drag_id: String = ""
 var drag_origin := Vector2.ZERO
@@ -125,48 +132,54 @@ func _ready() -> void:
 	rng.seed = 20261222
 	_seed_fish()
 	_seed_rain()
-	tex_bunny = _make_pixel_tex([
-		"....kk....kk....",
-		"...kwwk..kwwk...",
-		"...kwpk..kwpk...",
-		"...kwpk..kwpk...",
-		"...kwwk..kwwk...",
-		"....kkwwwwkk....",
-		"...kwwwwwwwwk...",
-		"..kwwwwwwwwwwk..",
-		"..kwwwwwwwwwwk..",
-		"..kswwwwwwwwsk..",
-		"..kwwwwnwwwwwk..",
-		"...kwwwwwwwwk...",
-		"...kwwwwwwwwk...",
-		"....kwwwwwwk....",
-		"....kwwkkwwk....",
-		"....kww..wwk....",
-		"....kk....kk....",
-	], {
-		"k": Color("#2c241c"), "w": Color("#f6f1e6"), "s": Color("#d6cec2"),
-		"p": Color("#f4a8b8"), "n": Color("#d9778a"), "e": Color("#181410"),
-	})
-	tex_sparrow = _make_pixel_tex([
-		"................",
-		"..kk....kkkk....",
-		".kbbk..kbbbbbk..",
-		".kbbbkkbbbbbbk..",
-		"..kbbbbbbbbbbbk.",
-		"kbbbbbbbbbbbbbk.",
-		"kbbbbbbbbbbbbewy",
-		"kbbbbbbbbbbbbbbk",
-		".kbbbbwwwwbbbbk.",
-		"..kbbwwwwwwbbk..",
-		"...kwwwwwwwwk...",
-		"....kkwwwwkk....",
-		"......kkkk......",
-	], {
-		"k": Color("#2b2118"), "b": Color("#8a5a34"), "w": Color("#e8d6b8"),
-		"e": Color("#14100c"), "y": Color("#e8a636"),
-	})
+	tex_bunny = TEX_BUNNY
+	tex_sparrow = TEX_SPARROW
 	_seed_critters()
 	_seed_ext_patches()
+	_seed_decor()
+
+
+func _seed_decor() -> void:
+	## 稀疏花丛/野花装饰（固定种子，遵循基调「平涂优先、稀疏点缀」）
+	decor_spots.clear()
+	var dr := RandomNumberGenerator.new()
+	dr.seed = 20261225
+	for i in 14:
+		decor_spots.append({
+			"x": dr.randf_range(GARDEN.position.x + 60.0, GARDEN.end.x - 60.0),
+			"y": dr.randf_range(GARDEN.position.y + 60.0, GARDEN.end.y - 130.0),
+			"bush": i % 2 == 0,
+			"s": dr.randf_range(0.8, 1.15),
+		})
+
+
+func _draw_decor() -> void:
+	if sim == null:
+		return
+	var yr: Rect2 = yard_rect()
+	var roads: Dictionary = sim.yard.get("roads", {})
+	var cc: Vector2 = cottage_center()
+	var items: Array = sim.yard.get("items", [])
+	for d in decor_spots:
+		var p := Vector2(float(d.x), float(d.y))
+		if not yr.has_point(p) or p.y > yr.end.y - 110.0:
+			continue
+		var cell: Vector2i = road_tile_at(p)
+		if roads.has(sim.road_tile_key(cell.x, cell.y)):
+			continue
+		if Rect2(cc.x - 190.0, cc.y - 175.0, 380.0, 350.0).has_point(p):
+			continue
+		var blocked := false
+		for it in items:
+			if absf(p.x - float(it.x)) < float(it.w) * 0.55 and absf(p.y - float(it.y)) < float(it.h) * 0.55:
+				blocked = true
+				break
+		if blocked:
+			continue
+		var tex: Texture2D = TEX_BUSH if bool(d.bush) else TEX_FLOWERS
+		var w: float = (72.0 if bool(d.bush) else 56.0) * float(d.s)
+		var h: float = (64.0 if bool(d.bush) else 48.0) * float(d.s)
+		draw_texture_rect(tex, Rect2(p.x - w * 0.5, p.y - h * 0.5, w, h), false)
 
 
 func _seed_ext_patches() -> void:
@@ -1455,6 +1468,7 @@ func _draw_garden_bg(yr: Rect2) -> void:
 		_draw_yard_extension(yr)
 	_draw_roads()
 	_draw_objects(prev, cur, k)
+	_draw_decor()
 	_draw_side_fences(yr)
 
 
@@ -1780,8 +1794,10 @@ func _draw_fruits() -> void:
 	for fr in fruits:
 		var p: Vector2 = fr.pos
 		var r: float = fr.r
+		var col: Color = fr.col
+		var tex: Texture2D = TEX_APPLE if (col.r > 0.8 and col.g < 0.45) else TEX_PEAR
 		_px_ellipse(p + Vector2(0.0, r + 3.0), r * 1.1, 5.0, Color(0, 0, 0, 0.22), 3.0)
-		_draw_fruit_round(p, r, fr.col, 1.0)
+		draw_texture_rect(tex, Rect2(p.x - r * 1.25, p.y - r * 1.25, r * 2.5, r * 2.5), false)
 		if bool(fr.landed):
 			var a: float = 0.5 + 0.5 * sin(t * 5.0 + p.x * 0.05)
 			draw_circle(p + Vector2(r + 10.0, -r - 8.0), 3.0 + a * 1.5, Color(1.0, 0.95, 0.6, 0.85))

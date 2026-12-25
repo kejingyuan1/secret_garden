@@ -57,6 +57,7 @@ tools/make_audio.py      原创配乐与音效合成脚本
 tools/build_new_assets.py 将 AI 洋红底精灵抠为透明 PNG、派生秋/冬树与道路瓦片
 tools/rebuild_meadow.py 从原版底图采样纯草纹理块重建四季草地底图
 tools/normalize_art.py  统一精灵像素密度与色阶粒度（美术基调规范化）
+tools/process_pending_assets.py 抠图/规范化 11 张补充精灵（秋冬季树与冰池/花丛/野花/动物/落果/栅栏段/道路瓦片）
 tools/make_farmer_anim.py 生成农夫迈腿/甩手/眨眼/背面逐帧精灵表
 ```
 
