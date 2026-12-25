@@ -3,7 +3,29 @@ class_name SaveBackend
 ## 统一存档后端：玩法层只依赖本接口，本地文件与平台数据库为可替换实现。
 ## 本地实现已启用；云端实现提供完整 HTTP 契约与冲突合并策略，待平台服务上线接入。
 
-const DEFAULT_CLOUD_ENDPOINT := "https://api.quillmead.example/v1"
+const DEFAULT_CLOUD_ENDPOINT := "http://127.0.0.1:9876"
+const AUTH_PATH := "user://quillmead_auth.json"
+
+
+static func save_path_for(player_id: String) -> String:
+	## 多账号本地分档：访客沿用旧档路径，登录账号按 player_id 隔离
+	if player_id == "" or player_id == "local":
+		return "user://quillmead_save.json"
+	return "user://quillmead_save_%s.json" % player_id
+
+
+static func load_auth() -> Dictionary:
+	return load_state(AUTH_PATH)
+
+
+static func save_auth(auth: Dictionary) -> bool:
+	return save_state(AUTH_PATH, auth)
+
+
+static func clear_auth() -> void:
+	for p in [AUTH_PATH, AUTH_PATH + ".tmp"]:
+		if FileAccess.file_exists(p):
+			DirAccess.remove_absolute(ProjectSettings.globalize_path(p))
 
 
 static func backend_name(cloud_endpoint: String = "") -> String:

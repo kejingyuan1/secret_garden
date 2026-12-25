@@ -96,6 +96,11 @@ var discovered_crops: Array = []        # 长期收集：已种过的作物 id
 var log_lines: Array = []
 var rain: bool = false
 var dirty_save: bool = false
+var cloud_client = null              # CloudClient 引用；为空时纯本地模式
+var cloud_enabled: bool = false      # 登录态下启用云端双写
+var sync_status: String = "本地"      # 本地 / 同步中 / 已同步 / 待同步 / 版本冲突
+var sync: Dictionary = {"pending": false, "last_synced_revision": 1}
+var _cloud_retry: int = 0
 
 var coins: int = START_COINS
 var hearts: int = START_HEARTS
@@ -1001,7 +1006,7 @@ func to_dict() -> Dictionary:
 		"yard": (yard as Dictionary).duplicate(true),
 		"player": (player as Dictionary).duplicate(true),
 		"world": WorldModel.export_world(yard, player),
-		"sync": {"pending": false, "last_synced_revision": int(player.get("revision", 1))},
+		"sync": (sync as Dictionary).duplicate(),
 		"result": result,
 		"result_ack": result_ack,
 	}
@@ -1156,16 +1161,75 @@ func from_dict(data: Dictionary) -> bool:
 		daily = (dd as Dictionary).duplicate(true)
 	else:
 		_roll_daily(day_index())
+	var ds = data.get("sync", {})
+	if typeof(ds) == TYPE_DICTIONARY:
+		sync = {
+			"pending": bool((ds as Dictionary).get("pending", false)),
+			"last_synced_revision": int((ds as Dictionary).get("last_synced_revision", int(player.get("revision", 1)))),
+		}
+	else:
+		sync = {"pending": false, "last_synced_revision": int(player.get("revision", 1))}
 	dirty_save = false
 	return true
 
 
 func save_game() -> void:
-	## 统一走存档后端（当前本地原子写；云端接入后不改玩法代码）
+	## 统一走存档后端：本地原子写保证离线可玩；登录态下异步双写云端
 	if save_path == "":
 		return
 	if SaveBackend.save_state(save_path, to_dict()):
 		dirty_save = false
+	if cloud_enabled and cloud_client != null and cloud_client.is_logged_in():
+		sync_status = "同步中"
+		cloud_client.save_state(String(player.get("player_id", "local")), to_dict(), _on_cloud_saved)
+
+
+func _on_cloud_saved(code: int, body: Dictionary) -> void:
+	if code == 200:
+		var rev: int = int(body.get("revision", int(player.get("revision", 1))))
+		player["revision"] = rev
+		sync["pending"] = false
+		sync["last_synced_revision"] = rev
+		sync_status = "已同步"
+		_cloud_retry = 0
+		if save_path != "":
+			SaveBackend.save_state(save_path, to_dict())
+		return
+	if code == 409:
+		var remote: Dictionary = body.get("state", {})
+		if not remote.is_empty() and _cloud_retry < 1:
+			_cloud_retry += 1
+			var merged: Dictionary = SaveBackend.resolve_conflict(to_dict(), remote)
+			# 以服务端 revision 为基线，保留本地未同步的摆放与背包增量
+			var base: Dictionary = remote.duplicate(true)
+			base["yard"] = merged.get("yard", base.get("yard", {}))
+			base["inventory"] = merged.get("inventory", base.get("inventory", {}))
+			base["resources"] = merged.get("resources", base.get("resources", {}))
+			base["player"] = merged.get("player", base.get("player", {}))
+			from_dict(base)
+			player["revision"] = int(body.get("server_revision", 1))
+			sync_status = "版本冲突，已合并"
+			save_game()
+		else:
+			sync_status = "版本冲突 · 待同步"
+			sync["pending"] = true
+		return
+	sync_status = "离线 · 待同步"
+	sync["pending"] = true
+
+
+func apply_cloud_state(payload: Dictionary) -> bool:
+	## 登录后用服务端状态覆盖本地视图，保留玩家身份与归属
+	if payload.is_empty():
+		return false
+	var ok: bool = from_dict(payload)
+	if ok:
+		sync_status = "已同步"
+		sync["pending"] = false
+		sync["last_synced_revision"] = int(player.get("revision", 1))
+		if save_path != "":
+			SaveBackend.save_state(save_path, to_dict())
+	return ok
 
 
 func load_game() -> bool:

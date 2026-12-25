@@ -4,3 +4,4 @@ shots/
 art_src/
 *.log
 assets/raw_gen/
+server/data/

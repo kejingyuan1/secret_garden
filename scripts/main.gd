@@ -4,6 +4,8 @@ extends Node2D
 
 const SimScript := preload("res://scripts/sim.gd")
 const AudioScript := preload("res://scripts/audio.gd")
+const CloudScript := preload("res://scripts/cloud_client.gd")
+const AuthUIScript := preload("res://scripts/auth_ui.gd")
 const ZOOM_MIN := 0.55
 const ZOOM_MAX := 3.2
 
@@ -11,6 +13,8 @@ var sim
 var world: Node2D
 var hud: Control
 var audio: Node
+var cloud
+var auth_ui: Control
 var hover_plot: int = -1
 var save_timer: float = 0.0
 
@@ -43,10 +47,29 @@ var save_override: String = ""
 func _ready() -> void:
 	_parse_cmdline()
 	sim = SimScript.new()
+	cloud = CloudScript.new()
+	cloud.name = "CloudClient"
+	add_child(cloud)
+	sim.cloud_client = cloud
+	auth_ui = AuthUIScript.new()
+	auth_ui.name = "AuthUI"
+	auth_ui.main = self
+	add_child(auth_ui)
 	if save_override != "":
 		sim.save_path = save_override
 	if not no_save:
-		sim.load_game()
+		var auth: Dictionary = SaveBackend.load_auth()
+		if save_override == "" and not auth.is_empty() and String(auth.get("token", "")) != "":
+			var pid: String = String(auth.get("player_id", ""))
+			cloud.configure(String(auth.get("endpoint", cloud.DEFAULT_ENDPOINT)),
+				String(auth.get("token", "")), pid, String(auth.get("display_name", "")))
+			sim.cloud_enabled = true
+			sim.player.player_id = pid
+			sim.save_path = SaveBackend.save_path_for(pid)
+			sim.load_game()
+			cloud.me(Callable(self, "_on_me_checked"))
+		else:
+			sim.load_game()
 	world = $World
 	hud = $Hud
 	world.main = self
@@ -375,6 +398,12 @@ func _handle_tap(pos: Vector2) -> void:
 
 func _on_click(pos: Vector2) -> void:
 	if sim == null:
+		return
+	if auth_ui != null and auth_ui.visible:
+		return
+	if hud.hit_account(pos):
+		open_auth_ui()
+		audio.play("click")
 		return
 	# 0) 结算弹层（未确认时屏蔽其他操作）
 	if sim.result != "" and not sim.result_ack:
@@ -711,6 +740,13 @@ func _setup_shot_state() -> void:
 			sim.total_day = 6.0
 			world.player.pos = Vector2(1140.0, 600.0)
 			world.walk_to(Vector2(1140.0, 1000.0))
+		"auth_login":
+			sim.total_day = 6.0
+			auth_ui.open("login")
+		"auth_account":
+			sim.total_day = 6.0
+			cloud.configure(cloud.DEFAULT_ENDPOINT, "demo_token", "p_demo", "爸爸")
+			auth_ui.open("account")
 		"summer":
 			sim.total_day = 27.0
 			sim._open_week(4, "Summer")
@@ -787,3 +823,87 @@ func _save_shot() -> void:
 	else:
 		print("SHOT_FAILED")
 	get_tree().quit()
+
+
+# ------------------------------------------------------------------ 账号与云同步
+
+func open_auth_ui() -> void:
+	if auth_ui != null:
+		auth_ui.open()
+
+
+func _on_me_checked(code: int, body: Dictionary) -> void:
+	if code == 200:
+		var p: Dictionary = body.get("player", {})
+		cloud.player_id = String(p.get("player_id", cloud.player_id))
+		cloud.display_name = String(p.get("display_name", cloud.display_name))
+		sim.player.display_name = cloud.display_name
+		cloud.fetch_state(cloud.player_id, Callable(self, "_on_cloud_state_loaded"))
+		return
+	# 登录态失效：清凭据并回落本地访客档，不阻断游玩；测试 --save= 覆盖路径优先
+	var saved_ep: String = cloud.endpoint
+	SaveBackend.clear_auth()
+	cloud.configure(saved_ep)
+	sim.cloud_enabled = false
+	if save_override == "":
+		sim.save_path = SaveBackend.save_path_for("local")
+		sim.load_game()
+
+
+func _on_auth_response(code: int, body: Dictionary) -> void:
+	if code != 200 and code != 201:
+		auth_ui.set_status(String(body.get("error", "登录失败")), true)
+		return
+	var p: Dictionary = body.get("player", {})
+	var pid: String = String(p.get("player_id", ""))
+	var display: String = String(p.get("display_name", ""))
+	var tok: String = String(body.get("token", ""))
+	if pid == "" or tok == "":
+		auth_ui.set_status("服务端返回信息不完整。", true)
+		return
+	cloud.configure(cloud.endpoint, tok, pid, display)
+	SaveBackend.save_auth({"endpoint": cloud.endpoint, "token": tok, "player_id": pid, "display_name": display})
+	sim.cloud_enabled = true
+	sim.player.player_id = pid
+	sim.player.display_name = display
+	sim.save_path = SaveBackend.save_path_for(pid)
+	if not sim.load_game():
+		sim.new_game()
+		sim.player.player_id = pid
+		sim.player.display_name = display
+	cloud.fetch_state(pid, Callable(self, "_on_cloud_state_loaded"))
+	auth_ui.close()
+	audio.play("chime")
+
+
+func _on_cloud_state_loaded(code: int, body: Dictionary) -> void:
+	if code == 200:
+		if sim.apply_cloud_state(body):
+			sim.player.player_id = cloud.player_id
+			sim.player.display_name = cloud.display_name
+			world.reset_after_restart()
+			sim.sync_status = "已同步"
+		return
+	if code == 404:
+		sim.save_game()
+		sim.sync_status = "已同步"
+		return
+	sim.sync_status = "离线 · 待同步"
+	if auth_ui != null and auth_ui.visible:
+		auth_ui.set_status("云端读取失败：%s" % String(body.get("error", "网络错误")), true)
+
+
+func auth_offline() -> void:
+	var saved_ep: String = cloud.endpoint
+	SaveBackend.clear_auth()
+	cloud.configure(saved_ep)
+	sim.cloud_enabled = false
+	sim.save_path = SaveBackend.save_path_for("local")
+	sim.load_game()
+	sim.sync_status = "本地"
+
+
+func auth_logout() -> void:
+	if not no_save:
+		sim.save_game()
+	auth_offline()

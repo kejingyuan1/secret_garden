@@ -27,6 +27,7 @@ const OV_BOX := Rect2(738.0, 250.0, 800.0, 470.0)
 const OV_BTN_Y := 632.0
 const DLG_BOX := Rect2(680.0, 330.0, 760.0, 300.0)
 const ZOOM_BOX := Rect2(1580.0, 916.0, 300.0, 128.0)
+const ACCOUNT_BTN := Rect2(250.0, 26.0, 116.0, 36.0)
 
 var main
 var sim
@@ -148,6 +149,10 @@ func _ensure_layout() -> void:
 		})
 
 
+func hit_account(pos: Vector2) -> bool:
+	return ACCOUNT_BTN.has_point(pos)
+
+
 func hit_zoom(pos: Vector2) -> String:
 	if zoom_rects.is_empty():
 		_build_rects()
@@ -258,10 +263,16 @@ func _draw() -> void:
 	draw_rect(Rect2(PANEL.position, Vector2(6.0, PANEL.size.y)), Color("#3d5a43"))
 
 	_text(PAD_L, 50.0, "秘密花园", 26, Color("#e8f4da"))
+	var logged: bool = main != null and main.cloud != null and main.cloud.is_logged_in()
+	draw_rect(ACCOUNT_BTN, Color("#3f804d") if logged else Color("#243c2c"))
+	draw_rect(ACCOUNT_BTN, Color("#8fdc5a") if logged else Color("#4f6e58"), false, 2.0)
+	_center_text(ACCOUNT_BTN, "账号 ›", 15, Color("#ffffff"))
+	draw_rect(Rect2(ACCOUNT_BTN.position.x, ACCOUNT_BTN.end.y + 3.0, ACCOUNT_BTN.size.x, 3.0),
+		Color("#8fdc5a") if sim.sync_status == "已同步" else (Color("#f2c94c") if "待同步" in sim.sync_status else Color("#4f6e58")))
+	_text(160.0, 50.0, "第 %d 年" % sim.year(), 15, Color("#b9cbb8"))
 	_text(PAD_L - 2.0, 100.0, "第 %d 周" % sim.week_number(), 48, Color("#ffffff"))
 	var season: String = sim.season_name()
 	var scol: Color = SEASON_COLORS[season]
-	_text_right(PAD_R, 62.0, "第 %d 年" % sim.year(), 17, Color("#b9cbb8"))
 	_text_right(PAD_R, 100.0, String(SEASON_CN[season]), 24, scol)
 
 	var bar := Rect2(PAD_L, 138.0, CONTENT_W, 12.0)
@@ -271,6 +282,15 @@ func _draw() -> void:
 		draw_rect(Rect2(PAD_L + CONTENT_W * float(k + 1) / 3.0 - 1.0, 138.0, 2.0, 12.0), Color(0, 0, 0, 0.45))
 	draw_rect(bar, Color("#3a5242"), false, 2.0)
 	_text(PAD_L, 168.0, "第 %d/%d 天  ·  离收单还有 %d 天" % [int(sim.season_day()) + 1, sim.DAYS_PER_SEASON, sim.week_days_left()], 14, Color("#9db3a2"))
+	var short_sync := "本地"
+	if sim.sync_status == "已同步":
+		short_sync = "已同步"
+	elif sim.sync_status == "同步中":
+		short_sync = "同步中"
+	elif "待同步" in sim.sync_status or "冲突" in sim.sync_status:
+		short_sync = "待同步"
+	_text_right(PAD_R, 168.0, "同步：" + short_sync, 11,
+		Color("#8fdc5a") if short_sync == "已同步" else (Color("#f2c94c") if short_sync == "待同步" else Color("#8aa892")))
 
 	draw_circle(Vector2(PAD_L + 9.0, 197.0), 9.0, Color("#b8842a"))
 	draw_circle(Vector2(PAD_L + 9.0, 197.0), 7.0, Color("#f2c24a"))
