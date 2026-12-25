@@ -6,3 +6,5 @@ art_src/
 assets/raw_gen/
 server/data/
 server/.env
+__pycache__/
+*.pyc
