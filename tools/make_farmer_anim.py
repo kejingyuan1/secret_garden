@@ -1,18 +1,19 @@
-"""用 AI 侧面/正面/背面跑姿精灵生成农夫四方向逐帧跑动表。
+"""生成农夫四方向真逐帧跑动表（AI 多相位 + 四肢镜像重排）。
 
-源图：assets/raw_gen/sprite_farmer_run_side.png、sprite_farmer_run_front.png、
-sprite_farmer_run_back.png（洋红底，16-bit JRPG 像素风，与基准图一致）。
+源图（assets/raw_gen/，洋红底 16-bit JRPG 像素风）：
+  侧面跨步 sprite_farmer_run_side.png、侧面腾空 sprite_farmer_run_side_c.png
+  正面跨步/反相 sprite_farmer_run_front.png / sprite_farmer_run_front_b.png
+  背面跨步/反相 sprite_farmer_run_back.png / sprite_farmer_run_back_b.png
+
+侧面反相跨步由 AI 跨步原图的四肢像素块水平镜像互换得到：不旋转、不切割斜线，
+保留 AI 原始像素块，靴尖与拳头方向随镜像自然反转，髋/肩接缝被围裙与袖口覆盖。
 产出：
-  assets/sprites/farmer_sheet.png        8 帧侧面（左右朝向由水平镜像实现）
-  assets/sprites/farmer_front_sheet.png  8 帧正面（朝屏幕下方跑）
-  assets/sprites/farmer_back_sheet.png   4 帧背面（朝屏幕上方跑）
-
-动画采用「髋部固定 + 脚端前后剪切与抬升」的 2D 像素跑动形变：
-保留 AI 原始像素块与上半身轮廓，髋部零位移与围裙无缝衔接，脚底不越出画布，
-避免刚体旋转造成的关节断裂与碎片。
+  assets/sprites/farmer_sheet.png        8 帧侧面（跨步A → 腾空 → 反相跨步B → 腾空）
+  assets/sprites/farmer_front_sheet.png  8 帧正面（跨步A ↔ 反相跨步B，含抬脚）
+  assets/sprites/farmer_back_sheet.png   8 帧背面（跨步A ↔ 反相跨步B）
+每帧 108x180，靴底锚点统一，与 world.gd 的 FARMER_FW/FARMER_FH 对应。
 """
 from pathlib import Path
-import math
 import sys
 import numpy as np
 from PIL import Image
@@ -37,8 +38,7 @@ def load_base(name: str) -> Image.Image:
     a[..., 3] = np.where(a[..., 3] > 100, 255, 0).astype(np.uint8)
     im = Image.fromarray(a, "RGBA")
     ys, xs = np.where(a[..., 3] > 0)
-    x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
-    crop = im.crop((x0, y0, x1 + 1, y1 + 1))
+    crop = im.crop((int(xs.min()), int(ys.min()), int(xs.max()) + 1, int(ys.max()) + 1))
     s = min(FW / crop.width, FH / crop.height)
     nw, nh = int(round(crop.width * s)), int(round(crop.height * s))
     crop = crop.resize((nw, nh), Image.NEAREST)
@@ -54,121 +54,100 @@ def is_apron_green(rgb: np.ndarray) -> np.ndarray:
     return (g > r + 24) & (g > b + 24)
 
 
-def split_legs(base: Image.Image, hip_y: int, split_x: int):
-    """按位置与绿色围裙判据把双腿从完整精灵中分离，保持原始像素。"""
-    a = np.array(base)
-    alpha = a[..., 3] > 0
-    green = is_apron_green(a[..., :3])
+def _mask(a: np.ndarray, x0: int, y0: int, x1: int, y1: int, exclude_green: bool = False) -> np.ndarray:
     yy = np.arange(FH)[:, None]
     xx = np.arange(FW)[None, :]
-    leg_zone = alpha & (yy >= hip_y) & ~green
-    back = leg_zone & (xx < split_x)
-    front = leg_zone & (xx >= split_x)
-
-    def to_img(mask):
-        p = np.zeros_like(a)
-        p[mask] = a[mask]
-        return Image.fromarray(p, "RGBA")
-
-    torso = np.zeros_like(a)
-    torso[alpha & ~leg_zone] = a[alpha & ~leg_zone]
-    return to_img(back), to_img(front), Image.fromarray(torso, "RGBA")
+    m = (xx >= x0) & (xx < x1) & (yy >= y0) & (yy < y1) & (a[..., 3] > 0)
+    if exclude_green:
+        m &= ~is_apron_green(a[..., :3])
+    return m
 
 
-def shear_leg(leg: Image.Image, hip_y: int, dx_amp: float, lift: float, s: float) -> Image.Image:
-    """髋部固定，脚端水平摆动 dx_amp*s 并抬升 lift*max(0,s)；最近邻保硬边。"""
-    src = np.array(leg)
-    dst = np.zeros_like(src)
-    ys, xs = np.where(src[..., 3] > 0)
-    if len(xs) == 0:
-        return leg
-    t = np.clip((ys - hip_y) / float(FH - hip_y), 0.0, 1.0)
-    dx = np.rint(dx_amp * s * t).astype(np.int32)
-    dy = -np.rint(lift * max(0.0, s) * (t ** 2)).astype(np.int32)
-    nx = np.clip(xs + dx, 0, FW - 1)
-    ny = np.clip(ys + dy, 0, FH - 1)
-    dst[ny, nx] = src[ys, xs]
-    return Image.fromarray(dst, "RGBA")
+def _layer(a: np.ndarray, mask: np.ndarray, flip: bool = False) -> Image.Image:
+    out = np.zeros_like(a)
+    out[mask] = a[mask]
+    if flip:
+        out = out[:, ::-1]
+    return Image.fromarray(out, "RGBA")
 
 
-def shade(patch: Image.Image, factor: float) -> Image.Image:
-    a = np.array(patch)
-    a[..., :3] = np.clip(a[..., :3].astype(np.float32) * factor, 0, 255).astype(np.uint8)
-    return Image.fromarray(a, "RGBA")
+def swap_limbs(base: Image.Image, hip_y: int, split_x: int,
+               arm_y0: int, arm_y1: int, arm_x0: int, arm_x1: int) -> Image.Image:
+    """把四肢像素块水平镜像后左右互换，生成反相跨步帧。"""
+    a = np.array(base)
+    torso_mask = (a[..., 3] > 0) & ~(
+        _mask(a, 0, hip_y, FW, FH, True)
+        | _mask(a, 0, arm_y0, arm_x0, arm_y1)
+        | _mask(a, arm_x1, arm_y0, FW, arm_y1)
+    )
+    leg_l = _layer(a, _mask(a, 0, hip_y, split_x, FH, True), flip=True)
+    leg_r = _layer(a, _mask(a, split_x, hip_y, FW, FH, True), flip=True)
+    arm_l = _layer(a, _mask(a, 0, arm_y0, arm_x0, arm_y1), flip=True)
+    arm_r = _layer(a, _mask(a, arm_x1, arm_y0, FW, arm_y1), flip=True)
+    torso = _layer(a, torso_mask)
+
+    out = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    # 后腿 → 后臂 → 躯干（遮住髋/肩接缝）→ 前腿 → 前臂
+    out.alpha_composite(leg_r)
+    out.alpha_composite(arm_r)
+    out.alpha_composite(torso)
+    out.alpha_composite(leg_l)
+    out.alpha_composite(arm_l)
+    return out
 
 
-def make_frame(parts, cfg: dict, k: int, frames: int) -> Image.Image:
-    phase = 2.0 * math.pi * k / frames
-    s = math.sin(phase)
-    hip_y = cfg["hip_y"]
-    dx = cfg["dx"]
-    lift = cfg["lift"]
-    bounce = int(round(abs(s) * 2.0))
-
-    leg_back = shear_leg(parts["back"], hip_y, -dx, lift, s)
-    leg_front = shear_leg(parts["front"], hip_y, dx, lift, -s)
-    # 后腿背光压暗，交替前后层次随跨步相位切换
-    if s >= 0:
-        leg_back = shade(leg_back, 0.82)
-        layers = [leg_back, parts["torso"], leg_front]
-    else:
-        leg_front = shade(leg_front, 0.82)
-        layers = [leg_front, parts["torso"], leg_back]
-
-    canvas = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    for p in layers:
-        canvas.alpha_composite(p)
-    if bounce:
-        shifted = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-        shifted.alpha_composite(canvas, (0, -bounce))
-        canvas = shifted
-    return canvas
+def shift(img: Image.Image, dy: int) -> Image.Image:
+    if dy == 0:
+        return img
+    out = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    out.alpha_composite(img, (0, dy))
+    return out
 
 
-SIDE_CFG = {"hip_y": 128, "split_x": 56, "dx": 9.0, "lift": 4.0}
-FRONT_CFG = {"hip_y": 132, "split_x": 54, "dx": 8.0, "lift": 4.0}
-BACK_CFG = {"hip_y": 140, "split_x": 54, "dx": 8.0, "lift": 4.0}
+def build_sheet(keys: list, path: Path) -> Image.Image:
+    sheet = Image.new("RGBA", (FW * len(keys), FH), (0, 0, 0, 0))
+    for k, im in enumerate(keys):
+        sheet.alpha_composite(im, (k * FW, 0))
+    sheet.save(path, optimize=True)
+    return sheet
 
 
 def main():
     side = load_base("sprite_farmer_run_side.png")
+    side_air = load_base("sprite_farmer_run_side_c.png")
     front = load_base("sprite_farmer_run_front.png")
+    front_b = load_base("sprite_farmer_run_front_b.png")
     back = load_base("sprite_farmer_run_back.png")
-    def as_parts(triple):
-        b, f, t = triple
-        return {"back": b, "front": f, "torso": t}
+    back_b = load_base("sprite_farmer_run_back_b.png")
 
-    side_parts = as_parts(split_legs(side, SIDE_CFG["hip_y"], SIDE_CFG["split_x"]))
-    front_parts = as_parts(split_legs(front, FRONT_CFG["hip_y"], FRONT_CFG["split_x"]))
-    back_parts = as_parts(split_legs(back, BACK_CFG["hip_y"], BACK_CFG["split_x"]))
+    side_opp = swap_limbs(side, hip_y=126, split_x=56, arm_y0=80, arm_y1=132, arm_x0=36, arm_x1=72)
+    # 8 帧侧面：跨步A(0,1) → 腾空(2,3) → 反相跨步B(4,5) → 腾空(6,7)
+    side_frames = [
+        shift(side, 0), shift(side, -2),
+        shift(side_air, -2), shift(side_air, -4),
+        shift(side_opp, 0), shift(side_opp, -2),
+        shift(side_air, -2), shift(side_air, -4),
+    ]
+    # 8 帧正面 / 背面：真实 AI 不同跨步相位交替 + 腾空弹跳
+    front_frames = [
+        shift(front, 0), shift(front, -2), shift(front_b, -2), shift(front_b, -4),
+        shift(front, 0), shift(front, -2), shift(front_b, -2), shift(front_b, -4),
+    ]
+    back_frames = [
+        shift(back, 0), shift(back, -2), shift(back_b, -2), shift(back_b, -4),
+        shift(back, 0), shift(back, -2), shift(back_b, -2), shift(back_b, -4),
+    ]
 
-    frames = [make_frame(side_parts, SIDE_CFG, k, 8) for k in range(8)]
-    sheet = Image.new("RGBA", (FW * 8, FH), (0, 0, 0, 0))
-    for k, fr in enumerate(frames):
-        sheet.alpha_composite(fr, (k * FW, 0))
-    sheet.save(SPR / "farmer_sheet.png", optimize=True)
-
-    fframes = [make_frame(front_parts, FRONT_CFG, k, 8) for k in range(8)]
-    fsheet = Image.new("RGBA", (FW * 8, FH), (0, 0, 0, 0))
-    for k, fr in enumerate(fframes):
-        fsheet.alpha_composite(fr, (k * FW, 0))
-    fsheet.save(SPR / "farmer_front_sheet.png", optimize=True)
-
-    bframes = [make_frame(back_parts, BACK_CFG, k, 4) for k in range(4)]
-    bsheet = Image.new("RGBA", (FW * 4, FH), (0, 0, 0, 0))
-    for k, fr in enumerate(bframes):
-        bsheet.alpha_composite(fr, (k * FW, 0))
-    bsheet.save(SPR / "farmer_back_sheet.png", optimize=True)
+    build_sheet(side_frames, SPR / "farmer_sheet.png")
+    build_sheet(front_frames, SPR / "farmer_front_sheet.png")
+    build_sheet(back_frames, SPR / "farmer_back_sheet.png")
 
     pv = Image.new("RGBA", (FW * 8 + 40, FH * 3 + 80), (128, 200, 56, 255))
-    for k, fr in enumerate(frames):
-        pv.alpha_composite(fr, (20 + k * FW, 20))
-    for k, fr in enumerate(fframes):
-        pv.alpha_composite(fr, (20 + k * FW, FH + 40))
-    for k, fr in enumerate(bframes):
-        pv.alpha_composite(fr, (20 + k * FW, FH * 2 + 60))
+    for row, frames in enumerate((side_frames, front_frames, back_frames)):
+        for k, fr in enumerate(frames):
+            pv.alpha_composite(fr, (20 + k * FW, 20 + row * (FH + 20)))
     pv.convert("RGB").save(SHOTS / "_pv_farmer_anim.jpg", quality=92)
-    print("farmer sheet", sheet.size, "front", fsheet.size, "back", bsheet.size)
+    print("side/front/back sheets", (FW * 8, FH))
 
 
 if __name__ == "__main__":

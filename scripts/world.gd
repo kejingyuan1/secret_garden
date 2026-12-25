@@ -2042,7 +2042,7 @@ func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, pha
 	var is_back: bool = walking and dir.y < -0.35
 	var is_front: bool = walking and dir.y > 0.35
 	var sheet: Texture2D = FARMER_BACK_SHEET if is_back else (FARMER_FRONT_SHEET if is_front else FARMER_SHEET)
-	var frame_count: int = 4 if is_back else 8
+	var frame_count: int = 8
 	var frame: int = 0
 	var stride: float = 0.0
 	if walking:
