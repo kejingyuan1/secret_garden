@@ -287,7 +287,7 @@ func _draw() -> void:
 	if not (sim.orders as Array).is_empty():
 		_text_right(PAD_R, 234.0, "还有 %d 天收单" % sim.week_days_left(), 13, Color("#6f8a76"))
 	_draw_orders()
-	_text(PAD_L, 368.0, sim.next_hint(), 16, Color("#ffe08a"))
+	_text(PAD_L, 368.0, sim.next_hint(), 13, Color("#ffe08a"))
 
 	draw_rect(Rect2(PAD_L, 384.0, CONTENT_W, 2.0), Color("#2c4033"))
 	_text(PAD_L, 402.0, "背包 / 仓库", 16, Color("#9fc4a8"))
@@ -305,6 +305,7 @@ func _draw() -> void:
 
 	draw_rect(Rect2(PAD_L, 978.0, CONTENT_W, 2.0), Color("#2c4033"))
 	_text(PAD_L, 996.0, "日志", 14, Color("#7f9a85"))
+	_text_right(PAD_R, 996.0, "图鉴 %d/%d · 魅力 %d" % [sim.discovered_crops.size(), (sim.CROPS as Array).size(), sim.charm], 12, Color("#8aa892"))
 	_draw_journal()
 
 	_draw_zoom_box()
@@ -364,7 +365,7 @@ func _draw_bag() -> void:
 		var r: Rect2 = b.rect
 		draw_rect(r, Color("#17271d"))
 		draw_rect(r, Color("#2c4436"), false, 1.0)
-		var col: Color = Color(String(sim._crop_by_id(String(it.id)).color))
+		var col: Color = Color(String(it.get("color", "#cccccc")))
 		draw_rect(Rect2(r.position.x + 10.0, r.position.y + 8.0, 15.0, 15.0), col)
 		draw_rect(Rect2(r.position.x + 10.0, r.position.y + 8.0, 15.0, 15.0), Color("#18241c"), false, 2.0)
 		_text(r.position.x + 32.0, r.position.y + 22.0, "%s ×%d" % [String(it.name), int(it.count)], 16, Color("#ffffff"))

@@ -468,9 +468,16 @@ func _on_click(pos: Vector2) -> void:
 	if world.fade > 0.02:
 		return
 	var wpos: Vector2 = world.to_local(pos)
-	# 室内：点门回到花园
+	# 室内：点木床休息到次日（游戏内自主节奏）；点门回到花园
 	if world.mode == "inside":
-		if world.inside_door_hit(wpos):
+		if world.inside_bed_hit(wpos):
+			var evs: Array = sim.retire_to_bed()
+			if not evs.is_empty():
+				_apply_events(evs)
+				sim.dirty_save = true
+				sim.save_game()
+				world.spawn_float_text(wpos + Vector2(0.0, -36.0), "睡了一觉，迎来新的一天", Color("#ffe08a"))
+		elif world.inside_door_hit(wpos):
 			if world.exit_house():
 				audio.play("door")
 		return
@@ -697,6 +704,9 @@ func _setup_shot_state() -> void:
 	match shot_mode:
 		"spring":
 			sim.total_day = 6.0
+		"run":
+			sim.total_day = 6.0
+			world.walk_to(Vector2(float(world.player.pos.x) + 360.0, float(world.player.pos.y) - 40.0))
 		"summer":
 			sim.total_day = 27.0
 			sim._open_week(4, "Summer")

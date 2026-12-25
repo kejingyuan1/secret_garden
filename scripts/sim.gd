@@ -14,7 +14,23 @@ const RIPE_KEEP_DAYS := 6.0      # 成熟后 6 天不收会枯萎
 const MAX_LOG := 6
 const MAX_DAYS_PER_FRAME := 20   # 单帧最多结算天数（防止卡顿后一次性结算爆量）
 const SAVE_PATH := "user://quillmead_save.json"
-const SAVE_VERSION := 7
+const SAVE_VERSION := 8
+const RESOURCE_INFO := {
+	"petal": {"name": "樱花花瓣", "price": 3, "color": "#f8c0e8"},
+	"wood": {"name": "干树枝", "price": 4, "color": "#8a5a34"},
+	"fish": {"name": "鲜锦鲤", "price": 8, "color": "#18b8e8"},
+	"egg": {"name": "兔子草蛋", "price": 6, "color": "#f4e8c8"},
+	"feather": {"name": "麻雀羽毛", "price": 5, "color": "#c8b098"},
+}
+const DAILY_POOL := [
+	{"kind": "water", "label": "浇水", "goal": 2},
+	{"kind": "harvest", "label": "收获", "goal": 1},
+	{"kind": "shake", "label": "摇树", "goal": 1},
+	{"kind": "feed", "label": "喂鱼", "goal": 1},
+	{"kind": "road", "label": "铺路", "goal": 2},
+	{"kind": "animal", "label": "亲近动物", "goal": 1},
+	{"kind": "decor", "label": "布置庭院", "goal": 2},
+]
 const ROAD_TILE := 32.0              # 道路瓦片边长（世界像素，便于精确对齐菜畦缝隙）
 const COTTAGE_HOME := Vector2(620.0, 250.0)
 const COTTAGE_SIZE := Vector2(360.0, 330.0)
@@ -72,6 +88,11 @@ var selected_crop: int = 0
 var plots: Array = []
 var counters: Dictionary = {"watered": 0, "harvested": 0, "fed": 0}
 var harvested_by_crop: Dictionary = {}
+var resources: Dictionary = {}          # 采集资源（花瓣/枯枝/鱼/蛋/羽毛），可在背包卖出
+var affinity: Dictionary = {}           # 小动物好感累计，满 5 点产出礼物并回 1 心
+var charm: int = 0                      # 庭院魅力：装饰互动累积，每满 10 点村庄赞赏
+var daily: Dictionary = {}              # 每日小事：{"day":int,"tasks":[{kind,label,goal,progress}],"claimed":bool}
+var discovered_crops: Array = []        # 长期收集：已种过的作物 id
 var log_lines: Array = []
 var rain: bool = false
 var dirty_save: bool = false
@@ -99,6 +120,10 @@ func new_game() -> void:
 	selected_crop = 0
 	counters = {"watered": 0, "harvested": 0, "fed": 0}
 	harvested_by_crop = {}
+	resources = {}
+	affinity = {"bunny": 0, "sparrow": 0}
+	charm = 0
+	discovered_crops = []
 	log_lines = ["欢迎来到秘密花园。"]
 	rain = false
 	dirty_save = false
@@ -126,6 +151,7 @@ func new_game() -> void:
 	_put(7, 0, 0.15, false)   # Tomato 幼苗
 	_put(8, 1, 0.70, true)    # Carrot 生长中
 	_open_week(1, "Spring")
+	_roll_daily(day_index())
 
 
 func _put(idx: int, crop_idx: int, growth: float, watered: bool) -> void:
@@ -135,6 +161,9 @@ func _put(idx: int, crop_idx: int, growth: float, watered: bool) -> void:
 	p.watered = watered
 	p.ripe_days = 0.0
 	p.dead = false
+	var cid: String = String(CROPS[crop_idx].id)
+	if not discovered_crops.has(cid):
+		discovered_crops.append(cid)
 
 
 func _reset_plot(p: Dictionary) -> void:
@@ -560,6 +589,7 @@ func _settle_new_day(day_idx: int) -> Dictionary:
 	if result == "" and coins < 2 and not _has_living_crop() and not _has_inventory():
 		coins += SEED_FALLBACK
 		msgs.append("村里接济了 %d 金币买种子。" % SEED_FALLBACK)
+	_roll_daily(day_idx)
 	return ev
 
 
@@ -596,12 +626,20 @@ func tap_plot(i: int) -> String:
 		counters.harvested = int(counters.harvested) + 1
 		inventory[cid] = int(inventory.get(cid, 0)) + 1
 		_reset_plot(p)
-		return "收获%s，已放入背包。" % nm
+		var bonus_h: String = bump_daily("harvest", 1)
+		var msg_h := "收获%s，已放入背包。" % nm
+		if bonus_h != "":
+			msg_h += " " + bonus_h
+		return msg_h
 	if bool(p.watered) or rain or bool(upgrades.can):
 		return "%s已经浇过水了。" % String(c2.name)
 	p.watered = true
 	counters.watered = int(counters.watered) + 1
-	return "给%s浇了水。" % String(c2.name)
+	var bonus_w: String = bump_daily("water", 1)
+	var msg_w := "给%s浇了水。" % String(c2.name)
+	if bonus_w != "":
+		msg_w += " " + bonus_w
+	return msg_w
 
 
 func buy_upgrade(which: String) -> String:
@@ -635,7 +673,20 @@ func bag_items() -> Array:
 			"count": n,
 			"sell": int(c.sell),
 			"wanted": _is_wanted(cid),
+			"color": String(c.color),
 		})
+	for rid in RESOURCE_INFO.keys():
+		var rn: int = int(resources.get(rid, 0))
+		if rn > 0:
+			var info: Dictionary = RESOURCE_INFO[rid]
+			out.append({
+				"id": rid,
+				"name": String(info.name),
+				"count": rn,
+				"sell": int(info.price),
+				"wanted": false,
+				"color": String(info.color),
+			})
 	return out
 
 
@@ -717,9 +768,20 @@ func deliver_all() -> String:
 
 
 func sell_item(cid: String) -> String:
-	## 从背包卖出 1 个作物
+	## 从背包卖出 1 个作物或采集资源
 	if is_blocked():
 		return ""
+	if RESOURCE_INFO.has(cid):
+		if int(resources.get(cid, 0)) <= 0:
+			return ""
+		resources[cid] = int(resources[cid]) - 1
+		if int(resources[cid]) <= 0:
+			resources.erase(cid)
+		var ri: Dictionary = RESOURCE_INFO[cid]
+		var rp: int = int(ri.price)
+		coins += rp
+		score += rp
+		return "售出%s +%d 金" % [String(ri.name), rp]
 	if int(inventory.get(cid, 0)) <= 0:
 		return ""
 	var c: Dictionary = _crop_by_id(cid)
@@ -741,8 +803,117 @@ func add_fruit_income() -> int:
 	return 2
 
 
+# ------------------------------------------------------------------ P1 玩法：每日小事 / 场景机制 / 长期收集
+
+func _roll_daily(day_idx: int) -> void:
+	## 按日期确定性生成 2 个当日小事，避免读档/跨日随机跳变
+	var n: int = DAILY_POOL.size()
+	var i0: int = (day_idx * 3 + 1) % n
+	var i1: int = (i0 + 1 + (day_idx / 5) % (n - 1)) % n
+	if i1 == i0:
+		i1 = (i0 + 1) % n
+	var t0: Dictionary = (DAILY_POOL[i0] as Dictionary).duplicate()
+	var t1: Dictionary = (DAILY_POOL[i1] as Dictionary).duplicate()
+	t0["progress"] = 0
+	t1["progress"] = 0
+	daily = {
+		"day": day_idx,
+		"tasks": [t0, t1],
+		"claimed": false,
+	}
+
+
+func daily_text() -> String:
+	if daily.is_empty() or int(daily.get("day", -1)) != day_index():
+		_roll_daily(day_index())
+	var parts: Array = []
+	for t in (daily.get("tasks", []) as Array):
+		parts.append("%s %d/%d" % [String(t.get("label", "")), int(t.get("progress", 0)), int(t.get("goal", 1))])
+	var prefix: String = "今日小事 ✓ " if bool(daily.get("claimed", false)) else "今日小事 · "
+	return prefix + "  |  ".join(parts)
+
+
+func bump_daily(kind: String, n: int = 1) -> String:
+	## 任意有效交互写入每日小事进度；全清发奖励并落日志
+	if daily.is_empty() or int(daily.get("day", -1)) != day_index():
+		_roll_daily(day_index())
+	if bool(daily.get("claimed", false)):
+		return ""
+	var changed := false
+	for t in (daily.get("tasks", []) as Array):
+		if String(t.get("kind", "")) == kind and int(t.get("progress", 0)) < int(t.get("goal", 1)):
+			t["progress"] = mini(int(t.get("goal", 1)), int(t.get("progress", 0)) + n)
+			changed = true
+	if not changed:
+		return ""
+	var all_done := true
+	for t in (daily.get("tasks", []) as Array):
+		if int(t.get("progress", 0)) < int(t.get("goal", 1)):
+			all_done = false
+			break
+	if all_done:
+		daily.claimed = true
+		coins += 4
+		score += 4
+		charm += 1
+		push_log("今日小事全部完成：+4 金 · 魅力 +1")
+		return "今日小事完成！+4 金 · 魅力 +1"
+	return ""
+
+
+func add_resource(rid: String, n: int = 1) -> String:
+	if not RESOURCE_INFO.has(rid) or n <= 0:
+		return ""
+	resources[rid] = int(resources.get(rid, 0)) + n
+	dirty_save = true
+	return "获得%s ×%d" % [String((RESOURCE_INFO[rid] as Dictionary).name), n]
+
+
+func add_charm(n: int = 1) -> String:
+	if n <= 0:
+		return ""
+	var before: int = charm / 10
+	charm += n
+	dirty_save = true
+	if charm / 10 > before:
+		var bonus: int = (charm / 10 - before) * 3
+		coins += bonus
+		score += bonus
+		push_log("庭院魅力吸引来村民赞赏，+%d 金" % bonus)
+		return "庭院魅力 +%d，村民赞赏 +%d 金！" % [n, bonus]
+	return ""
+
+
+func add_affinity(kind: String, n: int = 1) -> String:
+	if kind != "bunny" and kind != "sparrow":
+		return ""
+	var before: int = int(affinity.get(kind, 0))
+	affinity[kind] = before + n
+	dirty_save = true
+	if int(affinity[kind]) / 5 > before / 5:
+		var rid: String = "egg" if kind == "bunny" else "feather"
+		add_resource(rid, 1)
+		hearts = mini(hearts + 1, START_HEARTS)
+		push_log("%s亲近到满 5 点，送来%s，爱心 +1" % ["小兔子" if kind == "bunny" else "小麻雀", String((RESOURCE_INFO[rid] as Dictionary).name)])
+		return "好感满 5 点：收到%s，爱心 +1！" % String((RESOURCE_INFO[rid] as Dictionary).name)
+	return ""
+
+
+func retire_to_bed() -> Array:
+	## 游戏内自主节奏：回屋睡一觉推进到次日（非开发者加速面板）
+	var evs: Array = skip_day()
+	if not evs.is_empty():
+		push_log("回屋睡了一觉，迎来新的一天。")
+		dirty_save = true
+	return evs
+
+
 func next_hint() -> String:
-	## 面板提示：先交付背包里订单需要的作物，再收成熟作物，再浇水/播种
+	## 面板提示：每日小事优先，其次交付订单 / 收获 / 浇水 / 播种
+	if daily.is_empty() or int(daily.get("day", -1)) != day_index():
+		_roll_daily(day_index())
+	if not bool(daily.get("claimed", false)):
+		return daily_text()
 	for b in bag_items():
 		if bool(b.wanted):
 			return "下一步：点订单交付%s" % String(b.name)
@@ -812,6 +983,11 @@ func to_dict() -> Dictionary:
 		"plots": ps,
 		"counters": (counters as Dictionary).duplicate(),
 		"harvested": (harvested_by_crop as Dictionary).duplicate(),
+		"resources": (resources as Dictionary).duplicate(),
+		"affinity": (affinity as Dictionary).duplicate(),
+		"charm": charm,
+		"daily": (daily as Dictionary).duplicate(true),
+		"discovered_crops": (discovered_crops as Array).duplicate(),
 		"log": (log_lines as Array).duplicate(),
 		"rain": rain,
 		"coins": coins,
@@ -834,7 +1010,7 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> bool:
 	## 兼容 v1/v2 旧档：能读就迁移，读不出就调用方回退新档
 	var ver: int = int(data.get("version", 0))
-	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4 and ver != 5 and ver != 6:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4 and ver != 5 and ver != 6 and ver != 7:
 		return false
 	var raw_plots = data.get("plots", [])
 	if typeof(raw_plots) != TYPE_ARRAY:
@@ -866,7 +1042,7 @@ func from_dict(data: Dictionary) -> bool:
 	var old_items: Array = []
 	if typeof(ry) == TYPE_DICTIONARY and (ry as Dictionary).has("items"):
 		old_items = (ry as Dictionary).items
-	if typeof(ry) == TYPE_DICTIONARY and ver == SAVE_VERSION:
+	if typeof(ry) == TYPE_DICTIONARY and ver >= 7:
 		yard = _make_yard_data(yard_level, old_items)
 		for key in yard.keys():
 			if (ry as Dictionary).has(key):
@@ -955,6 +1131,31 @@ func from_dict(data: Dictionary) -> bool:
 		result = ""
 		result_ack = false
 		_open_week(week_number(), season_name())
+	resources = {}
+	var rs = data.get("resources", {})
+	if typeof(rs) == TYPE_DICTIONARY:
+		for k in (rs as Dictionary).keys():
+			var rid: String = String(k)
+			if RESOURCE_INFO.has(rid) and int((rs as Dictionary)[k]) > 0:
+				resources[rid] = int((rs as Dictionary)[k])
+	affinity = {"bunny": 0, "sparrow": 0}
+	var af = data.get("affinity", {})
+	if typeof(af) == TYPE_DICTIONARY:
+		affinity["bunny"] = max(0, int((af as Dictionary).get("bunny", 0)))
+		affinity["sparrow"] = max(0, int((af as Dictionary).get("sparrow", 0)))
+	charm = max(0, int(data.get("charm", 0)))
+	discovered_crops = []
+	var dc = data.get("discovered_crops", [])
+	if typeof(dc) == TYPE_ARRAY:
+		for cid in (dc as Array):
+			if not discovered_crops.has(String(cid)):
+				discovered_crops.append(String(cid))
+	var dd = data.get("daily", {})
+	if typeof(dd) == TYPE_DICTIONARY and int((dd as Dictionary).get("day", -1)) == day_index() \
+			and (dd as Dictionary).has("tasks") and typeof((dd as Dictionary).tasks) == TYPE_ARRAY:
+		daily = (dd as Dictionary).duplicate(true)
+	else:
+		_roll_daily(day_index())
 	dirty_save = false
 	return true
 

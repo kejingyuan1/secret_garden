@@ -31,10 +31,10 @@ func _run() -> void:
 	assert(hs.has("interior") and hs.parcel_id == "1,0")
 	print("[2] player/item/house contract ok")
 
-	# 3) sim v7 导出世界结构与存档往返
+	# 3) sim 导出世界结构与存档往返
 	var s = S.new()
 	var d: Dictionary = s.to_dict()
-	assert(int(d.version) == 7)
+	assert(int(d.version) == S.SAVE_VERSION)
 	assert(d.has("player") and d.has("world") and d.has("sync"))
 	var parcels: Array = d.world.parcels
 	assert(parcels.size() == 1 and String(parcels[0].parcel_id) == "0,0")

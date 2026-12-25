@@ -39,8 +39,8 @@ const TEX_FLOWERS := preload("res://assets/objects/b_flowers.png")
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
 const FARMER_SHEET := preload("res://assets/sprites/farmer_sheet.png")
 const FARMER_BACK_SHEET := preload("res://assets/sprites/farmer_back_sheet.png")
-const FARMER_FW := 99.0
-const FARMER_FH := 177.0
+const FARMER_FW := 108.0
+const FARMER_FH := 180.0
 const TEX_KOI := preload("res://assets/sprites/koi.png")
 const TEX_SPROUT := preload("res://assets/sprites/sprout.png")
 const TEX_GROWING := preload("res://assets/sprites/growing.png")
@@ -439,7 +439,13 @@ func scare_animal(pos: Vector2) -> String:
 	c.dust = 0.0
 	var kind: String = "dust" if String(c.kind) == "bunny" else "feather"
 	_spawn_particle_at(kind, c.pos)
-	return "小兔子蹦蹦跳跳跑开了！" if String(c.kind) == "bunny" else "小麻雀扑棱着翅膀飞走了！"
+	var base: String = "小兔子蹦蹦跳跳跑开了！" if String(c.kind) == "bunny" else "小麻雀扑棱着翅膀飞走了！"
+	var aff: String = sim.add_affinity(String(c.kind), 1)
+	var bonus: String = sim.bump_daily("animal", 1)
+	spawn_float_text(c.pos + Vector2(0.0, -26.0), aff, Color("#a8f0a0"))
+	if bonus != "":
+		base += " " + bonus
+	return base
 
 
 func _clamp_pond(p: Vector2) -> Vector2:
@@ -456,35 +462,47 @@ func _clamp_pond(p: Vector2) -> Vector2:
 
 # ------------------------------------------------------------------ 环境可交互物件
 
+func _prop_reward(text: String) -> String:
+	## 装饰互动纳入庭院魅力与每日布置目标，杜绝「只冒粒子」的纯装饰点击
+	var ch: String = sim.add_charm(1)
+	var bonus: String = sim.bump_daily("decor", 1)
+	var out: String = text
+	if ch != "":
+		out += " " + ch
+	if bonus != "":
+		out += " " + bonus
+	return out
+
+
 func poke_prop(pos: Vector2) -> String:
-	## 花草、灌木、藤架、烟囱、石灯、篱笆等：点哪都有可见反馈
+	## 花草、灌木、藤架、烟囱、石灯、篱笆等：点哪都有可见反馈且累积庭院魅力
 	if mode != "outside" or not yard_rect().has_point(pos):
 		return ""
 	var chimney := Rect2(720.0, 82.0, 100.0, 96.0)
 	if chimney.has_point(pos):
 		for k in 5:
 			_spawn_particle_at("smoke", Vector2(760.0 + rng.randf_range(-10.0, 10.0), 108.0 - float(k) * 4.0))
-		return "烟囱里冒出炊烟。"
+		return _prop_reward("烟囱里冒出炊烟。")
 	var pergola := Rect2(1050.0, 120.0, 250.0, 210.0)
 	if pergola.has_point(pos):
 		for k in 14:
 			_spawn_particle_at("leaf", Vector2(rng.randf_range(1070.0, 1290.0), rng.randf_range(130.0, 200.0)))
 		_spawn_particle_at("butterfly", pos)
-		return "藤架上的叶子沙沙作响。"
+		return _prop_reward("藤架上的叶子沙沙作响。")
 	var bushes := [Vector2(532.0, 462.0), Vector2(1427.0, 210.0), Vector2(1726.0, 564.0), Vector2(560.0, 844.0)]
 	for b in bushes:
 		if pos.distance_to(b) <= 68.0:
 			for k in 12:
 				_spawn_particle_at("leaf", b + Vector2(rng.randf_range(-40.0, 40.0), rng.randf_range(-36.0, 22.0)))
 			_spawn_particle_at("butterfly", b + Vector2(0.0, -18.0))
-			return "灌木丛晃了晃，飞出一只蝴蝶。"
+			return _prop_reward("灌木丛晃了晃，飞出一只蝴蝶。")
 	var flowers := [Vector2(532.0, 695.0), Vector2(952.0, 975.0), Vector2(1586.0, 975.0), Vector2(616.0, 742.0)]
 	for fl in flowers:
 		if pos.distance_to(fl) <= 60.0:
 			var kind: String = "sparkle" if fl.x < 700.0 and fl.y > 700.0 else "petal"
 			for k in 10:
 				_spawn_particle_at(kind, fl + Vector2(rng.randf_range(-36.0, 36.0), rng.randf_range(-30.0, 20.0)))
-			return "石灯叮了一声。" if kind == "sparkle" else "花丛里飘起花瓣。"
+			return _prop_reward("石灯叮了一声。" if kind == "sparkle" else "花丛里飘起花瓣。")
 	# 篱笆（上下边缘）
 	var yr: Rect2 = yard_rect()
 	var fy: float = yard_rect().end.y - 88.0
@@ -492,11 +510,11 @@ func poke_prop(pos: Vector2) -> String:
 		for k in 4:
 			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-6.0, 6.0)))
 		walk_to(Vector2(pos.x, 958.0))
-		return "轻轻敲了敲木篱笆。"
+		return _prop_reward("轻轻敲了敲木篱笆。")
 	if pos.y < yr.position.y + 60.0 or pos.y > yr.end.y - 42.0 or pos.x < yr.position.x + 46.0 or pos.x > yr.end.x - 46.0:
 		for k in 4:
 			_spawn_particle_at("dust", pos + Vector2(rng.randf_range(-8.0, 8.0), rng.randf_range(-8.0, 8.0)))
-		return "轻轻敲了敲木篱笆。"
+		return _prop_reward("轻轻敲了敲木篱笆。")
 	return ""
 
 
@@ -671,6 +689,11 @@ func inside_door_hit(pos: Vector2) -> bool:
 	return mode == "inside" and INSIDE_DOOR_RECT.has_point(pos)
 
 
+func inside_bed_hit(pos: Vector2) -> bool:
+	## 室内木床：游戏内「回屋休息到次日」的自主节奏入口
+	return mode == "inside" and Rect2(1430.0, 560.0, 250.0, 290.0).has_point(pos)
+
+
 func tree_hit(pos: Vector2) -> bool:
 	if mode != "outside":
 		return false
@@ -685,7 +708,9 @@ func tree_hit(pos: Vector2) -> bool:
 
 
 func shake_tree() -> String:
-	## 摇树：树冠可见晃动 + 大量花瓣/落叶/雪花炸开，夏秋顺带掉一个果子
+	## 摇树：树冠晃动 + 季节粒子 + 真实采集收益（春花瓣/冬枯枝/夏秋落果），带冷却防刷
+	if tree_shake > 0.3:
+		return ""
 	tree_shake = 0.85
 	var season: String = _dominant_season()
 	var burst_kind: String = "petal"
@@ -700,14 +725,25 @@ func shake_tree() -> String:
 	var ry: float = float(it.get("h", 290.6)) * 0.35 * k
 	for n in 34:
 		_spawn_particle_at(burst_kind, Vector2(c.x + rng.randf_range(-rx, rx), c.y - ry * 0.3 + rng.randf_range(-ry, ry)))
+	var res: String = ""
+	if season == "Winter":
+		res = sim.add_resource("wood", 1)
+	elif season == "Spring":
+		res = sim.add_resource("petal", 1)
+	var bonus: String = sim.bump_daily("shake", 1)
+	var tail: String = ""
+	if res != "":
+		tail += " " + res
+	if bonus != "":
+		tail += " " + bonus
 	if season == "Summer" or season == "Autumn":
 		var drops: int = sim.attr_level("tree")
 		for n in drops:
 			_spawn_one_fruit(season)
-		return "摇了摇树，掉下 %d 颗果子！" % drops
+		return "摇了摇树，掉下 %d 颗果子！%s" % [drops, tail]
 	if season == "Winter":
-		return "光秃的树枝上落下雪花。"
-	return "花瓣随风飘落。"
+		return "光秃的树枝上落下雪花。%s" % tail
+	return "花瓣随风飘落。%s" % tail
 
 
 func _spawn_one_fruit(season: String) -> void:
@@ -768,7 +804,10 @@ func _update_player(delta: float) -> void:
 			var tgt: Vector2 = path[0]
 			var to: Vector2 = tgt - p
 			var d: float = to.length()
-			var step: float = 215.0 * delta
+			# 道路效率收益：沿玩家自铺道路奔跑速度 +35%
+			var rc: Vector2i = road_tile_at(p)
+			var on_road: bool = (sim.yard.get("roads", {}) as Dictionary).has("%d,%d" % [rc.x, rc.y])
+			var step: float = (290.0 if on_road else 215.0) * delta
 			if d <= step:
 				p = tgt
 				path.pop_front()
@@ -1060,6 +1099,14 @@ func feed_at(pos: Vector2) -> bool:
 	_spawn_particle_at("ripple", feed_pos)
 	_spawn_particle_at("ripple", feed_pos + Vector2(9.0, 4.0))
 	_spawn_particle_at("ripple", feed_pos + Vector2(-7.0, -5.0))
+	var bonus: String = sim.bump_daily("feed", 1)
+	if rng.randf() < 0.55 + 0.1 * float(sim.attr_level("pond") - 1):
+		var got: String = sim.add_resource("fish", 1)
+		if got != "":
+			sim.push_log("喂鱼后捞到" + got + "。")
+			spawn_float_text(feed_pos + Vector2(0.0, -18.0), got, Color("#9ad1f0"))
+	if bonus != "":
+		sim.push_log(bonus)
 	return true
 
 
@@ -1498,7 +1545,12 @@ func paint_road_at(pos: Vector2, add: bool) -> bool:
 		if r.intersects(Rect2(yr.position.x, yr.end.y - 98.0, yr.size.x, 108.0)) \
 			and not (r.get_center().x > 1100.0 and r.get_center().x < 1210.0):
 			return false
-	return sim.toggle_road(cell.x, cell.y, add)
+	var changed: bool = sim.toggle_road(cell.x, cell.y, add)
+	if changed and add:
+		var bonus: String = sim.bump_daily("road", 1)
+		if bonus != "":
+			sim.push_log(bonus)
+	return changed
 
 
 func _draw_roads() -> void:
@@ -1732,16 +1784,17 @@ func _draw_inside() -> void:
 	draw_rect(Rect2(GARDEN.position + Vector2(10.0, 12.0), GARDEN.size), Color(0, 0, 0, 0.30))
 	draw_texture_rect(TEX_INTERIOR, GARDEN, false)
 	_draw_player_at(player.pos, 1, false, 1.0, 0.0)
-	# 门微光提示（可点返回花园）
+	# 门与木床微光提示（点床休息推进到次日，点门返回花园）
 	var pulse: float = 0.35 + 0.25 * sin(t * 2.4)
 	draw_rect(Rect2(478.0, 452.0, 178.0, 456.0), Color(1.0, 0.9, 0.55, pulse * 0.35), false, 4.0)
+	draw_rect(Rect2(1430.0, 560.0, 250.0, 290.0), Color(1.0, 0.92, 0.62, pulse * 0.42), false, 4.0)
 	# 室内文案
 	var f: Font = CN_FONT
 	var box := Rect2(770.0, 926.0, 760.0, 78.0)
 	draw_rect(box, Color(0.07, 0.09, 0.075, 0.78))
 	draw_rect(box, Color("#3c5544"), false, 2.0)
-	_text_centered(f, "温馨小屋 —— 室内装修与玩法后续扩展", 24, 964.0, box, Color("#f4e8c8"))
-	_text_centered(f, "点左侧木门回到花园", 17, 990.0, box, Color("#a9c4b0"))
+	_text_centered(f, "温馨小屋 —— 点右侧木床休息到次日", 24, 964.0, box, Color("#f4e8c8"))
+	_text_centered(f, "点左侧木门回到花园 · 室内装修玩法后续扩展", 17, 990.0, box, Color("#a9c4b0"))
 
 
 func _text_centered(f: Font, text: String, size: int, baseline: float, box: Rect2, col: Color) -> void:
@@ -1981,7 +2034,7 @@ func _draw_critters() -> void:
 func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, phase: float) -> void:
 	if alpha <= 0.0:
 		return
-	## 逐帧动画农夫：迈腿/甩手/眨眼/背面视角，靴底与阴影同锚点贴地
+	## AI 像素逐帧农夫：髋部固定+脚端前后剪切迈腿，背面视角独立精灵，靴底与阴影同锚点贴地
 	var dir: Vector2 = player.dir
 	var h: float = 104.0
 	var w: float = h * FARMER_FW / FARMER_FH
@@ -1992,8 +2045,6 @@ func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, pha
 	if walking:
 		frame = int(floor(phase / TAU * (4.0 if is_back else 8.0))) % (4 if is_back else 8)
 		stride = absf(sin(phase))
-	elif int(fmod(t, 3.6)) == 3 and fmod(t, 3.6) > 3.44:
-		frame = 3  # 站立时周期性眨眼
 	var f: float = 1.0 if facing >= 0 else -1.0
 	var sx: float = f * (1.0 + 0.015 * stride)
 	var sy: float = 1.0 - 0.03 * stride

@@ -1,122 +1,161 @@
-"""零积分生成农夫逐帧动画：直接使用 AI 农夫原始像素块，按肩/髋关节旋转手臂与双腿。
+"""用 AI 侧面/背面跑姿精灵生成农夫逐帧跑动表。
 
-比程序化矩形四肢更自然：保留原图的草帽、脸、围裙、袖子、裤腿与靴子像素细节。
+源图：assets/raw_gen/sprite_farmer_run_side.png 与 sprite_farmer_run_back.png
+（洋红底，16-bit JRPG 像素风，与基准图一致）。
 产出：
-  assets/sprites/farmer_sheet.png       8 帧（0..7 跑步循环，第 3 帧眨眼）
+  assets/sprites/farmer_sheet.png       8 帧（0..7 跑动循环）
   assets/sprites/farmer_back_sheet.png  4 帧背面（朝屏幕上方跑）
-每帧 99x177，靴底严格贴齐 y=176。
+
+动画采用「髋部固定 + 脚端前后剪切与抬升」的 2D 像素跑动形变：
+保留 AI 原始像素块与上半身轮廓，髋部零位移与围裙无缝衔接，脚底不越出画布，
+避免刚体旋转造成的关节断裂与碎片。
 """
 from pathlib import Path
 import math
+import sys
 import numpy as np
 from PIL import Image
 
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from process_pending_assets import key_magenta, normalize
+
 ROOT = Path(__file__).resolve().parent.parent
-SPR = ROOT / "assets/sprites"
-FW, FH = 99, 177
-
-src = Image.open(SPR / "farmer.png").convert("RGBA").crop((78, 45, 177, 222))
-base = np.array(src)
-
-
-def cut_region(img: Image.Image, box) -> Image.Image:
-    return img.crop(box)
+RAW = ROOT / "assets" / "raw_gen"
+SPR = ROOT / "assets" / "sprites"
+SHOTS = ROOT / "shots"
+FW, FH = 108, 180
 
 
-def rotate_patch(patch: Image.Image, angle: float) -> Image.Image:
-    return patch.rotate(angle, resample=Image.NEAREST, expand=True)
+def load_base(name: str) -> Image.Image:
+    """抠洋红 → 等比缩放到统一高度 → 2px 硬边 + 16 级色阶 → 脚底贴齐画布底部。"""
+    im = key_magenta(RAW / name)
+    scale = (FH - 4) / im.height
+    im = im.resize((max(1, int(round(im.width * scale))), FH - 4), Image.LANCZOS)
+    im = normalize(im)
+    a = np.array(im.convert("RGBA"))
+    a[..., 3] = np.where(a[..., 3] > 100, 255, 0).astype(np.uint8)
+    im = Image.fromarray(a, "RGBA")
+    ys, xs = np.where(a[..., 3] > 0)
+    x0, x1, y0, y1 = int(xs.min()), int(xs.max()), int(ys.min()), int(ys.max())
+    crop = im.crop((x0, y0, x1 + 1, y1 + 1))
+    s = min(FW / crop.width, FH / crop.height)
+    nw, nh = int(round(crop.width * s)), int(round(crop.height * s))
+    crop = crop.resize((nw, nh), Image.NEAREST)
+    canvas = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    canvas.alpha_composite(crop, ((FW - nw) // 2, FH - nh))
+    return canvas
 
 
-def make_frame(k: int, back: bool = False, blink: bool = False) -> Image.Image:
-    phase = 2.0 * math.pi * k / (4.0 if back else 8.0)
+def is_apron_green(rgb: np.ndarray) -> np.ndarray:
+    r = rgb[..., 0].astype(np.int16)
+    g = rgb[..., 1].astype(np.int16)
+    b = rgb[..., 2].astype(np.int16)
+    return (g > r + 24) & (g > b + 24)
+
+
+def split_legs(base: Image.Image, hip_y: int, split_x: int):
+    """按位置与绿色围裙判据把双腿从完整精灵中分离，保持原始像素。"""
+    a = np.array(base)
+    alpha = a[..., 3] > 0
+    green = is_apron_green(a[..., :3])
+    yy = np.arange(FH)[:, None]
+    xx = np.arange(FW)[None, :]
+    leg_zone = alpha & (yy >= hip_y) & ~green
+    back = leg_zone & (xx < split_x)
+    front = leg_zone & (xx >= split_x)
+
+    def to_img(mask):
+        p = np.zeros_like(a)
+        p[mask] = a[mask]
+        return Image.fromarray(p, "RGBA")
+
+    torso = np.zeros_like(a)
+    torso[alpha & ~leg_zone] = a[alpha & ~leg_zone]
+    return to_img(back), to_img(front), Image.fromarray(torso, "RGBA")
+
+
+def shear_leg(leg: Image.Image, hip_y: int, dx_amp: float, lift: float, s: float) -> Image.Image:
+    """髋部固定，脚端水平摆动 dx_amp*s 并抬升 lift*max(0,s)；最近邻保硬边。"""
+    src = np.array(leg)
+    dst = np.zeros_like(src)
+    ys, xs = np.where(src[..., 3] > 0)
+    if len(xs) == 0:
+        return leg
+    t = np.clip((ys - hip_y) / float(FH - hip_y), 0.0, 1.0)
+    dx = np.rint(dx_amp * s * t).astype(np.int32)
+    dy = -np.rint(lift * max(0.0, s) * (t ** 2)).astype(np.int32)
+    nx = np.clip(xs + dx, 0, FW - 1)
+    ny = np.clip(ys + dy, 0, FH - 1)
+    dst[ny, nx] = src[ys, xs]
+    return Image.fromarray(dst, "RGBA")
+
+
+def shade(patch: Image.Image, factor: float) -> Image.Image:
+    a = np.array(patch)
+    a[..., :3] = np.clip(a[..., :3].astype(np.float32) * factor, 0, 255).astype(np.uint8)
+    return Image.fromarray(a, "RGBA")
+
+
+def make_frame(parts, cfg: dict, k: int, frames: int) -> Image.Image:
+    phase = 2.0 * math.pi * k / frames
     s = math.sin(phase)
+    hip_y = cfg["hip_y"]
+    dx = cfg["dx"]
+    lift = cfg["lift"]
+    bounce = int(round(abs(s) * 2.0))
 
-    # 1) 去掉原图四肢，得到干净躯干
-    torso = base.copy()
-    torso[134:, :, :] = 0                          # 腿与靴
-    torso[86:, 0:29, 3] = 0                        # 左臂（保留肩部 4px 重叠）
-    torso[86:, 70:, 3] = 0                         # 右臂
-    if blink:
-        # 闭眼：用皮肤色覆盖原眼睛像素并画一条闭眼线
-        torso[46:54, 39:47] = [244, 207, 164, 255]
-        torso[46:54, 62:70] = [244, 207, 164, 255]
-        torso[49:51, 41:46] = [44, 34, 26, 255]
-        torso[49:51, 63:68] = [44, 34, 26, 255]
-    torso_img = Image.fromarray(torso)
-
-    # 2) 原图四肢块（保留 AI 像素，上端多留重叠区藏进躯干/围裙后面）
-    arm_l = cut_region(src, (4, 74, 37, 137))
-    arm_r = cut_region(src, (62, 74, 95, 137))
-    leg_l = cut_region(src, (17, 126, 52, 177))
-    leg_r = cut_region(src, (47, 126, 82, 177))
-
-    # 3) 关节旋转：腿跨步 ±13°，手臂反相 ±18°（保持靴底不越界）
-    leg_ang = s * 13.0
-    arm_ang = -s * 18.0
-    def tint(patch: Image.Image, f: float) -> Image.Image:
-        a = np.array(patch)
-        a[..., :3] = np.clip(a[..., :3].astype(np.float32) * f, 0, 255).astype(np.uint8)
-        return Image.fromarray(a)
-
-    ll = rotate_patch(leg_l, leg_ang if s >= 0 else leg_ang * 0.85)
-    lr = rotate_patch(leg_r, -leg_ang if s >= 0 else -leg_ang * 0.85)
-    al = rotate_patch(arm_l, arm_ang if s >= 0 else arm_ang * 0.8)
-    ar = rotate_patch(arm_r, -arm_ang if s >= 0 else -arm_ang * 0.8)
+    leg_back = shear_leg(parts["back"], hip_y, -dx, lift, s)
+    leg_front = shear_leg(parts["front"], hip_y, dx, lift, -s)
+    # 后腿背光压暗，交替前后层次随跨步相位切换
+    if s >= 0:
+        leg_back = shade(leg_back, 0.82)
+        layers = [leg_back, parts["torso"], leg_front]
+    else:
+        leg_front = shade(leg_front, 0.82)
+        layers = [leg_front, parts["torso"], leg_back]
 
     canvas = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+    for p in layers:
+        canvas.alpha_composite(p)
+    if bounce:
+        shifted = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
+        shifted.alpha_composite(canvas, (0, -bounce))
+        canvas = shifted
+    return canvas
 
-    def paste_center(dst: Image.Image, patch: Image.Image, cx: float, cy: float, shade: float = 1.0) -> None:
-        if shade != 1.0:
-            patch = tint(patch, shade)
-        dst.alpha_composite(patch, (int(round(cx - patch.width / 2)), int(round(cy - patch.height / 2))))
 
-    # 4) 层次：后腿 → 后臂 → 躯干/围裙 → 前腿 → 前臂（关节接缝藏在围裙与躯干后）
-    hip_l = (37.0, 146.0)
-    hip_r = (62.0, 146.0)
-    sh_l = (21.0, 106.0)
-    sh_r = (78.0, 106.0)
-    if s >= 0:
-        paste_center(canvas, lr, hip_r[0] - 2.0, hip_r[1] + 1.0, 0.80)
-        paste_center(canvas, al, sh_l[0] + 1.0, sh_l[1] + 1.0, 0.84)
-        canvas.alpha_composite(torso_img, (0, 0))
-        paste_center(canvas, ll, hip_l[0] + 1.0, hip_l[1] - 1.0, 1.0)
-        paste_center(canvas, ar, sh_r[0] - 1.0, sh_r[1] - 1.0, 1.0)
-    else:
-        paste_center(canvas, ll, hip_l[0] + 2.0, hip_l[1] + 1.0, 0.80)
-        paste_center(canvas, ar, sh_r[0] - 1.0, sh_r[1] + 1.0, 0.84)
-        canvas.alpha_composite(torso_img, (0, 0))
-        paste_center(canvas, lr, hip_r[0] - 1.0, hip_r[1] - 1.0, 1.0)
-        paste_center(canvas, al, sh_l[0] + 1.0, sh_l[1] - 1.0, 1.0)
-
-    if back:
-        # 背向：棕发盖住脸，整体略压暗
-        arr = np.array(canvas)
-        arr[44:80, 36:64] = [104, 68, 38, 255]
-        arr[46:78, 38:62] = [126, 84, 46, 255]
-        arr[52:76, 42:58] = [92, 58, 30, 255]
-        arr[..., :3] = (np.clip(arr[..., :3].astype(np.float32) * 0.86, 0, 255)).astype(np.uint8)
-        canvas = Image.fromarray(arr)
-    # 保证靴底不超出画布
-    out = Image.new("RGBA", (FW, FH), (0, 0, 0, 0))
-    out.alpha_composite(canvas, (0, 0))
-    return out
+SIDE_CFG = {"hip_y": 128, "split_x": 56, "dx": 9.0, "lift": 4.0}
+BACK_CFG = {"hip_y": 140, "split_x": 54, "dx": 8.0, "lift": 4.0}
 
 
 def main():
-    frames = [make_frame(k, back=False, blink=(k == 3)) for k in range(8)]
+    side = load_base("sprite_farmer_run_side.png")
+    back = load_base("sprite_farmer_run_back.png")
+    def as_parts(triple):
+        b, f, t = triple
+        return {"back": b, "front": f, "torso": t}
+
+    side_parts = as_parts(split_legs(side, SIDE_CFG["hip_y"], SIDE_CFG["split_x"]))
+    back_parts = as_parts(split_legs(back, BACK_CFG["hip_y"], BACK_CFG["split_x"]))
+
+    frames = [make_frame(side_parts, SIDE_CFG, k, 8) for k in range(8)]
     sheet = Image.new("RGBA", (FW * 8, FH), (0, 0, 0, 0))
     for k, fr in enumerate(frames):
         sheet.alpha_composite(fr, (k * FW, 0))
     sheet.save(SPR / "farmer_sheet.png", optimize=True)
-    backs = [make_frame(k, back=True) for k in range(4)]
+
+    bframes = [make_frame(back_parts, BACK_CFG, k, 4) for k in range(4)]
     bsheet = Image.new("RGBA", (FW * 4, FH), (0, 0, 0, 0))
-    for k, fr in enumerate(backs):
+    for k, fr in enumerate(bframes):
         bsheet.alpha_composite(fr, (k * FW, 0))
     bsheet.save(SPR / "farmer_back_sheet.png", optimize=True)
-    pv = Image.new("RGBA", (FW * 4, FH * 2), (110, 170, 90, 255))
+
+    pv = Image.new("RGBA", (FW * 8 + 40, FH * 2 + 60), (128, 200, 56, 255))
     for k, fr in enumerate(frames):
-        pv.alpha_composite(fr, ((k % 4) * FW, (k // 4) * FH))
-    pv.convert("RGB").save(ROOT / "shots/_pv_farmer_anim.jpg", quality=90)
+        pv.alpha_composite(fr, (20 + k * FW, 20))
+    for k, fr in enumerate(bframes):
+        pv.alpha_composite(fr, (20 + k * FW, FH + 40))
+    pv.convert("RGB").save(SHOTS / "_pv_farmer_anim.jpg", quality=92)
     print("farmer sheet", sheet.size, "back", bsheet.size)
 
 
