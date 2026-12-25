@@ -1,10 +1,11 @@
-"""用 AI 侧面/背面跑姿精灵生成农夫逐帧跑动表。
+"""用 AI 侧面/正面/背面跑姿精灵生成农夫四方向逐帧跑动表。
 
-源图：assets/raw_gen/sprite_farmer_run_side.png 与 sprite_farmer_run_back.png
-（洋红底，16-bit JRPG 像素风，与基准图一致）。
+源图：assets/raw_gen/sprite_farmer_run_side.png、sprite_farmer_run_front.png、
+sprite_farmer_run_back.png（洋红底，16-bit JRPG 像素风，与基准图一致）。
 产出：
-  assets/sprites/farmer_sheet.png       8 帧（0..7 跑动循环）
-  assets/sprites/farmer_back_sheet.png  4 帧背面（朝屏幕上方跑）
+  assets/sprites/farmer_sheet.png        8 帧侧面（左右朝向由水平镜像实现）
+  assets/sprites/farmer_front_sheet.png  8 帧正面（朝屏幕下方跑）
+  assets/sprites/farmer_back_sheet.png   4 帧背面（朝屏幕上方跑）
 
 动画采用「髋部固定 + 脚端前后剪切与抬升」的 2D 像素跑动形变：
 保留 AI 原始像素块与上半身轮廓，髋部零位移与围裙无缝衔接，脚底不越出画布，
@@ -125,17 +126,20 @@ def make_frame(parts, cfg: dict, k: int, frames: int) -> Image.Image:
 
 
 SIDE_CFG = {"hip_y": 128, "split_x": 56, "dx": 9.0, "lift": 4.0}
+FRONT_CFG = {"hip_y": 132, "split_x": 54, "dx": 8.0, "lift": 4.0}
 BACK_CFG = {"hip_y": 140, "split_x": 54, "dx": 8.0, "lift": 4.0}
 
 
 def main():
     side = load_base("sprite_farmer_run_side.png")
+    front = load_base("sprite_farmer_run_front.png")
     back = load_base("sprite_farmer_run_back.png")
     def as_parts(triple):
         b, f, t = triple
         return {"back": b, "front": f, "torso": t}
 
     side_parts = as_parts(split_legs(side, SIDE_CFG["hip_y"], SIDE_CFG["split_x"]))
+    front_parts = as_parts(split_legs(front, FRONT_CFG["hip_y"], FRONT_CFG["split_x"]))
     back_parts = as_parts(split_legs(back, BACK_CFG["hip_y"], BACK_CFG["split_x"]))
 
     frames = [make_frame(side_parts, SIDE_CFG, k, 8) for k in range(8)]
@@ -144,19 +148,27 @@ def main():
         sheet.alpha_composite(fr, (k * FW, 0))
     sheet.save(SPR / "farmer_sheet.png", optimize=True)
 
+    fframes = [make_frame(front_parts, FRONT_CFG, k, 8) for k in range(8)]
+    fsheet = Image.new("RGBA", (FW * 8, FH), (0, 0, 0, 0))
+    for k, fr in enumerate(fframes):
+        fsheet.alpha_composite(fr, (k * FW, 0))
+    fsheet.save(SPR / "farmer_front_sheet.png", optimize=True)
+
     bframes = [make_frame(back_parts, BACK_CFG, k, 4) for k in range(4)]
     bsheet = Image.new("RGBA", (FW * 4, FH), (0, 0, 0, 0))
     for k, fr in enumerate(bframes):
         bsheet.alpha_composite(fr, (k * FW, 0))
     bsheet.save(SPR / "farmer_back_sheet.png", optimize=True)
 
-    pv = Image.new("RGBA", (FW * 8 + 40, FH * 2 + 60), (128, 200, 56, 255))
+    pv = Image.new("RGBA", (FW * 8 + 40, FH * 3 + 80), (128, 200, 56, 255))
     for k, fr in enumerate(frames):
         pv.alpha_composite(fr, (20 + k * FW, 20))
-    for k, fr in enumerate(bframes):
+    for k, fr in enumerate(fframes):
         pv.alpha_composite(fr, (20 + k * FW, FH + 40))
+    for k, fr in enumerate(bframes):
+        pv.alpha_composite(fr, (20 + k * FW, FH * 2 + 60))
     pv.convert("RGB").save(SHOTS / "_pv_farmer_anim.jpg", quality=92)
-    print("farmer sheet", sheet.size, "back", bsheet.size)
+    print("farmer sheet", sheet.size, "front", fsheet.size, "back", bsheet.size)
 
 
 if __name__ == "__main__":

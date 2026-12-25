@@ -38,6 +38,7 @@ const TEX_BUSH := preload("res://assets/objects/b_bush.png")
 const TEX_FLOWERS := preload("res://assets/objects/b_flowers.png")
 const TEX_INTERIOR := preload("res://assets/art/cottage_interior.png")
 const FARMER_SHEET := preload("res://assets/sprites/farmer_sheet.png")
+const FARMER_FRONT_SHEET := preload("res://assets/sprites/farmer_front_sheet.png")
 const FARMER_BACK_SHEET := preload("res://assets/sprites/farmer_back_sheet.png")
 const FARMER_FW := 108.0
 const FARMER_FH := 180.0
@@ -2034,21 +2035,23 @@ func _draw_critters() -> void:
 func _draw_player_at(pos: Vector2, facing: int, walking: bool, alpha: float, phase: float) -> void:
 	if alpha <= 0.0:
 		return
-	## AI 像素逐帧农夫：髋部固定+脚端前后剪切迈腿，背面视角独立精灵，靴底与阴影同锚点贴地
+	## AI 像素四方向逐帧农夫：侧面/正面/背面独立精灵，髋部固定+脚端剪切迈腿，靴底与阴影同锚点贴地
 	var dir: Vector2 = player.dir
 	var h: float = 104.0
 	var w: float = h * FARMER_FW / FARMER_FH
 	var is_back: bool = walking and dir.y < -0.35
-	var sheet: Texture2D = FARMER_BACK_SHEET if is_back else FARMER_SHEET
+	var is_front: bool = walking and dir.y > 0.35
+	var sheet: Texture2D = FARMER_BACK_SHEET if is_back else (FARMER_FRONT_SHEET if is_front else FARMER_SHEET)
+	var frame_count: int = 4 if is_back else 8
 	var frame: int = 0
 	var stride: float = 0.0
 	if walking:
-		frame = int(floor(phase / TAU * (4.0 if is_back else 8.0))) % (4 if is_back else 8)
+		frame = int(floor(phase / TAU * float(frame_count))) % frame_count
 		stride = absf(sin(phase))
-	var f: float = 1.0 if facing >= 0 else -1.0
+	var f: float = 1.0 if is_front or is_back or facing >= 0 else -1.0
 	var sx: float = f * (1.0 + 0.015 * stride)
 	var sy: float = 1.0 - 0.03 * stride
-	var lean: float = -dir.x * 0.03 if walking else 0.0
+	var lean: float = 0.0 if is_front or is_back else (-dir.x * 0.03 if walking else 0.0)
 	if is_back:
 		sx *= 0.92
 		sy *= 0.94

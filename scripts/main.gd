@@ -707,6 +707,10 @@ func _setup_shot_state() -> void:
 		"run":
 			sim.total_day = 6.0
 			world.walk_to(Vector2(float(world.player.pos.x) + 360.0, float(world.player.pos.y) - 40.0))
+		"run_front":
+			sim.total_day = 6.0
+			world.player.pos = Vector2(1140.0, 600.0)
+			world.walk_to(Vector2(1140.0, 1000.0))
 		"summer":
 			sim.total_day = 27.0
 			sim._open_week(4, "Summer")
