@@ -1,5 +1,7 @@
 # secret_garden — 秘密花园（Quillmead Garden）
 
+> 设计基线见 [`docs/GAME_DESIGN.md`](docs/GAME_DESIGN.md)（游戏设计 / 美术基调 / 可玩性硬指标），扩展架构见 [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md)（大地图 / 多人多房屋 / 平台数据库契约）。所有改动先过这两份文档。
+
 一个会随时间生长、可缩放、可经营的中文像素风花园 Android 游戏（Godot 4.6 / GDScript）。
 
 ## 玩法（v11 独立精灵与自由道路版）
@@ -30,7 +32,7 @@
 
 ## 持久化
 
-存档在 `user://quillmead_save.json`（v6 JSON，含背包库存、庭院等级、`yard.items` 可移动物件坐标含小屋、`yard.attributes` 物件等级与 `yard.roads` 道路瓦片）。触发时机：每次有效点击或拖拽结束立即落盘、有改动 0.5 秒内自动存、每 5 秒定时存、切后台 / 失焦 / 返回键 / 关窗各存一次。写盘用 `.tmp` + 原子改名（主档缺失时自动从 `.tmp` 恢复）。v1~v5 旧档自动迁移并补默认物件与道路布局，进度不清零。
+存档在 `user://quillmead_save.json`（v7 JSON，含 `player` 身份、`world` 大地图全局地块/物件/房屋契约、`sync` 同步状态，以及背包库存、庭院等级与 `yard` 运行时视图）。持久化统一走 `scripts/save_backend.gd`：本地原子写后端已启用，云端 REST 契约（乐观锁 + 幂等）已定义，切换后端不改玩法代码。触发时机：每次有效点击或拖拽结束立即落盘、有改动 0.5 秒内自动存、每 5 秒定时存、切后台 / 失焦 / 返回键 / 关窗各存一次。写盘用 `.tmp` + 原子改名（主档缺失时自动从 `.tmp` 恢复）。v1~v5 旧档自动迁移并补默认物件与道路布局，进度不清零。
 
 ## 目录
 
@@ -40,6 +42,8 @@ main.tscn                主场景：Main + World + Hud
 scripts/sim.gd           模拟核心：日历/季节/菜畦/背包/订单/升级/存档（与绘制解耦）
 scripts/world.gd         场景与动态层：四季底图、像素作物/精灵、锦鲤、小动物、树摇、风与粒子、屋门与室内
 scripts/hud.gd           左侧信息面板（含背包/仓库/订单/商店/日志）、右下角缩放控件、确认弹框与结算弹层
+scripts/world_model.gd   全局世界坐标与玩家/地块/物件/房屋契约
+scripts/save_backend.gd  统一存档后端（本地原子写 + 云端 REST 契约）
 scripts/audio.gd         OGG 配乐与音效播放
 scripts/main.gd          入口：缩放平移、输入分发、确认弹框、存档、截图自检模式
 assets/art/              四季纯草地底图（meadow_*.jpg，无任何路/物件）与室内底图；栅栏由 world.gd 程序化绘制
@@ -47,10 +51,12 @@ assets/objects/          独立 AI 像素精灵（菜畦/鱼池/小屋/四季树
 assets/sprites/          农夫、锦鲤、7 种作物与幼苗/生长期 AI 像素精灵图
 assets/audio/            原创 3 分钟田园配乐 + 8 个原创音效（OGG）
 assets/fonts/            内嵌开源 Noto Sans SC（OFL）
-tests/                   无头自动测试：smoke / objects / yard / ui / e2e / persist / input / zoom / roads / soak
+assets/palette.json      从最初基调原图采样的权威色板
+tests/                   无头自动测试：smoke / objects / yard / ui / e2e / persist / input / zoom / roads / architecture / soak
 tools/make_audio.py      原创配乐与音效合成脚本
 tools/build_new_assets.py 将 AI 洋红底精灵抠为透明 PNG、派生秋/冬树与道路瓦片
 tools/rebuild_meadow.py 从原版底图采样纯草纹理块重建四季草地底图
+tools/normalize_art.py  统一精灵像素密度与色阶粒度（美术基调规范化）
 tools/make_farmer_anim.py 生成农夫迈腿/甩手/眨眼/背面逐帧精灵表
 ```
 
@@ -68,6 +74,7 @@ godot --headless --path . --script res://tests/yard.gd
 godot --headless --path . --script res://tests/objects.gd
 godot --headless --path . --script res://tests/ui.gd
 godot --headless --path . --script res://tests/roads.gd
+godot --headless --path . --script res://tests/architecture.gd
 godot --headless --path . --script res://tests/persist.gd -- --save=user://persist_test_save.json
 godot --headless --path . --script res://tests/soak.gd -- --secs=30 --startday=20
 godot --headless --path . --export-debug "Android" build/QuillmeadGarden.apk

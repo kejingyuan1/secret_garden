@@ -14,7 +14,7 @@ const RIPE_KEEP_DAYS := 6.0      # 成熟后 6 天不收会枯萎
 const MAX_LOG := 6
 const MAX_DAYS_PER_FRAME := 20   # 单帧最多结算天数（防止卡顿后一次性结算爆量）
 const SAVE_PATH := "user://quillmead_save.json"
-const SAVE_VERSION := 6
+const SAVE_VERSION := 7
 const ROAD_TILE := 32.0              # 道路瓦片边长（世界像素，便于精确对齐菜畦缝隙）
 const COTTAGE_HOME := Vector2(620.0, 250.0)
 const COTTAGE_SIZE := Vector2(360.0, 330.0)
@@ -64,6 +64,8 @@ var CROPS: Array = [
 ]
 
 var save_path: String = SAVE_PATH
+var cloud_endpoint: String = ""      # 平台数据库地址；为空时走本地存档后端
+var player: Dictionary = {}          # 玩家身份与归属（大地图/多人基础）
 var total_day: float = 4.0
 var speed: float = 1.0            # 0 = 暂停，1 / 2 / 4 = 倍速
 var selected_crop: int = 0
@@ -109,6 +111,7 @@ func new_game() -> void:
 	orders_done = 0
 	yard_level = 1
 	yard = _make_yard_data(1)
+	player = WorldModel.make_player()
 	result = ""
 	result_ack = false
 	plots.clear()
@@ -820,6 +823,9 @@ func to_dict() -> Dictionary:
 		"orders_done": orders_done,
 		"yard_level": yard_level,
 		"yard": (yard as Dictionary).duplicate(true),
+		"player": (player as Dictionary).duplicate(true),
+		"world": WorldModel.export_world(yard, player),
+		"sync": {"pending": false, "last_synced_revision": int(player.get("revision", 1))},
 		"result": result,
 		"result_ack": result_ack,
 	}
@@ -828,7 +834,7 @@ func to_dict() -> Dictionary:
 func from_dict(data: Dictionary) -> bool:
 	## 兼容 v1/v2 旧档：能读就迁移，读不出就调用方回退新档
 	var ver: int = int(data.get("version", 0))
-	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4 and ver != 5:
+	if ver != SAVE_VERSION and ver != 1 and ver != 2 and ver != 3 and ver != 4 and ver != 5 and ver != 6:
 		return false
 	var raw_plots = data.get("plots", [])
 	if typeof(raw_plots) != TYPE_ARRAY:
@@ -869,6 +875,12 @@ func from_dict(data: Dictionary) -> bool:
 		yard = _make_yard_data(yard_level, old_items)
 	yard["level"] = yard_level
 	yard["plots"] = expected_plots
+	var rp = data.get("player", {})
+	player = WorldModel.make_player()
+	if typeof(rp) == TYPE_DICTIONARY:
+		for key in player.keys():
+			if (rp as Dictionary).has(key):
+				player[key] = (rp as Dictionary)[key]
 	var cc = data.get("counters", {})
 	counters = {"watered": 0, "harvested": 0, "fed": 0}
 	if typeof(cc) == TYPE_DICTIONARY:
@@ -948,48 +960,16 @@ func from_dict(data: Dictionary) -> bool:
 
 
 func save_game() -> void:
+	## 统一走存档后端（当前本地原子写；云端接入后不改玩法代码）
 	if save_path == "":
 		return
-	var json_text: String = JSON.stringify(to_dict())
-	var tmp_path: String = save_path + ".tmp"
-	var f: FileAccess = FileAccess.open(tmp_path, FileAccess.WRITE)
-	if f == null:
-		return
-	f.store_string(json_text)
-	f.close()
-	# 原子替换：先写 .tmp 再改名，避免写到一半被杀导致主档损坏
-	var abs_save: String = ProjectSettings.globalize_path(save_path)
-	var abs_tmp: String = ProjectSettings.globalize_path(tmp_path)
-	if FileAccess.file_exists(save_path):
-		DirAccess.remove_absolute(abs_save)
-	var ren_err: Error = DirAccess.rename_absolute(abs_tmp, abs_save)
-	if ren_err != OK:
-		var f2: FileAccess = FileAccess.open(save_path, FileAccess.WRITE)
-		if f2 == null:
-			return
-		f2.store_string(json_text)
-		f2.close()
-	dirty_save = false
+	if SaveBackend.save_state(save_path, to_dict()):
+		dirty_save = false
 
 
 func load_game() -> bool:
-	var chosen: String = save_path
-	if not FileAccess.file_exists(chosen):
-		# 主档缺失但残留 .tmp（上次替换前被杀）：尝试从 .tmp 恢复
-		if FileAccess.file_exists(save_path + ".tmp"):
-			chosen = save_path + ".tmp"
-		else:
-			return false
-	var f: FileAccess = FileAccess.open(chosen, FileAccess.READ)
-	if f == null:
-		return false
-	var text: String = f.get_as_text()
-	f.close()
-	var parser := JSON.new()
-	if parser.parse(text) != OK:
-		return false
-	var parsed = parser.data
-	if typeof(parsed) != TYPE_DICTIONARY:
+	var parsed: Dictionary = SaveBackend.load_state(save_path)
+	if parsed.is_empty():
 		return false
 	if not from_dict(parsed):
 		new_game()
